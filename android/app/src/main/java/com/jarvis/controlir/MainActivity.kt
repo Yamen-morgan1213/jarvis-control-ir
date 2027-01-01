@@ -180,6 +180,14 @@ private fun JarvisIrRoot(
         }
     }
 
+    fun startSweep(cat: IrCategory?) {
+        val res = app.sweepController.start(category = cat, deepScan = true, triggeredByMcp = false)
+        res.fold(
+            onSuccess = { route = ScreenRoute.Sweep },
+            onFailure = { onToast(it.message ?: "Unable to start IR sweep") }
+        )
+    }
+
     when (val cur = route) {
         ScreenRoute.Home -> HomeScreen(
             remotes = remotes,
@@ -196,7 +204,10 @@ private fun JarvisIrRoot(
                 }
             },
             onAddDevice = { route = ScreenRoute.PickCategory },
-            onOpenRawLab = { route = ScreenRoute.RawLab() },
+            onSelectCategoryDirectly = { cat ->
+                route = if (cat == IrCategory.RAW) ScreenRoute.RawLab() else ScreenRoute.PickBrand(cat)
+            },
+            onStartMegaSweepAll = { startSweep(null) },
             onOpenSettings = { route = ScreenRoute.Settings },
             onOpenActiveSweep = { route = ScreenRoute.Sweep },
             onDownloadUpdate = { info -> scope.launch { app.selfUpdater.downloadAndInstall(info) } },
@@ -211,19 +222,14 @@ private fun JarvisIrRoot(
                 } else {
                     ScreenRoute.PickBrand(cat)
                 }
-            }
+            },
+            onStartMegaSweep = { startSweep(null) }
         )
 
         is ScreenRoute.PickBrand -> BrandPickerScreen(
             category = cur.category,
             onBack = { route = ScreenRoute.PickCategory },
-            onStartAutoSweep = { cat ->
-                val res = app.sweepController.start(category = cat, triggeredByMcp = false)
-                res.fold(
-                    onSuccess = { route = ScreenRoute.Sweep },
-                    onFailure = { onToast(it.message ?: "Unable to start IR sweep") }
-                )
-            },
+            onStartAutoSweep = { cat -> startSweep(cat) },
             onTestCodesetButton = { cs, btn ->
                 scope.launch {
                     val sig = cs.encodeButton(btn) ?: return@launch

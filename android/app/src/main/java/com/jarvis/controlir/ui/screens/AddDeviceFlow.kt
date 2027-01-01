@@ -61,13 +61,16 @@ import com.jarvis.controlir.ui.components.categoryAccentColor
 import com.jarvis.controlir.ui.components.categoryIcon
 import com.jarvis.controlir.ui.theme.LocalColorOs
 
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+
 /**
- * Step 1: Category Picker — ALL 10 IR hardware categories exposed with nothing hidden.
+ * Step 1: Category Picker — ALL 12 IR hardware categories exposed with nothing hidden + Mega Sweep ALL.
  */
 @Composable
 fun CategoryPickerScreen(
     onBack: () -> Unit,
-    onSelectCategory: (IrCategory) -> Unit
+    onSelectCategory: (IrCategory) -> Unit,
+    onStartMegaSweep: () -> Unit
 ) {
     val c = LocalColorOs.current
     Column(
@@ -86,7 +89,7 @@ fun CategoryPickerScreen(
             }
             Column {
                 Text("Add IR Device", style = MaterialTheme.typography.titleLarge, color = c.ink)
-                Text("Full hardware capacity · All 10 categories unlocked", style = MaterialTheme.typography.bodyMedium, color = c.muted)
+                Text("All 12 IR hardware categories · Zero hidden", style = MaterialTheme.typography.bodyMedium, color = c.muted)
             }
         }
 
@@ -96,6 +99,23 @@ fun CategoryPickerScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            item(span = { GridItemSpan(2) }) {
+                ColorOsCard(
+                    containerColor = c.accentSoft,
+                    borderColor = c.accent.copy(alpha = 0.4f),
+                    onClick = onStartMegaSweep
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconBadge(Icons.Rounded.AutoFixHigh, c.accent, size = 46.dp, iconSize = 24.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Sweep ALL Devices (Any Brand / Any Type)", style = MaterialTheme.typography.titleMedium, color = c.ink)
+                            Text("Fires every IR category & deep OEM boards until it reacts!", style = MaterialTheme.typography.bodyMedium, color = c.muted)
+                        }
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = c.accent)
+                    }
+                }
+            }
             items(IrCategory.entries) { cat ->
                 val count = if (cat == IrCategory.RAW) 0 else IrCatalog.brandsForCategory(cat).size
                 ColorOsCard(
@@ -107,7 +127,7 @@ fun CategoryPickerScreen(
                     Text(cat.displayName, style = MaterialTheme.typography.titleMedium, color = c.ink)
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = if (cat == IrCategory.RAW) "Pronto Hex & Raw Hz" else "$count brands ready",
+                        text = if (cat == IrCategory.RAW) "Pronto Hex & Protocol Forge" else "$count brands ready",
                         style = MaterialTheme.typography.bodyMedium,
                         color = c.muted
                     )

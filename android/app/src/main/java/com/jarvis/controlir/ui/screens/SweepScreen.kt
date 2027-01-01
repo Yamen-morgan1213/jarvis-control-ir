@@ -117,19 +117,48 @@ fun SweepScreen(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Auto Sweep · ${sweepState.category.displayName}",
+                    text = if (sweepState.isAllCategoriesMode) {
+                        "Mega Sweep · ALL IR Devices"
+                    } else {
+                        "Auto Sweep · ${sweepState.category.displayName}"
+                    },
                     style = MaterialTheme.typography.titleLarge,
                     color = c.ink
                 )
                 Text(
-                    text = if (sweepState.triggeredByMcp) "Triggered by Jarvis MCP · Live synced" else "Egypt / MENA top brands first",
+                    text = if (sweepState.triggeredByMcp) "Triggered by Jarvis MCP · Deep Scan ${if (sweepState.deepScanEnabled) "ON" else "OFF"}"
+                    else "Egypt/MENA + Deep OEM Scan · ${sweepState.totalCodesets} profiles",
                     style = MaterialTheme.typography.bodyMedium,
                     color = c.muted
                 )
             }
         }
 
-        Spacer(Modifier.height(14.dp))
+        // Live Pace Selector
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Pace:", style = MaterialTheme.typography.labelSmall, color = c.muted)
+            listOf(700L to "Fast 0.7s", 1100L to "Normal 1.1s", 1800L to "Slow 1.8s").forEach { (ms, label) ->
+                val sel = sweepState.paceMs == ms
+                Surface(
+                    shape = CircleShape,
+                    color = if (sel) c.accent else c.card,
+                    modifier = Modifier.clip(CircleShape).clickable { controller.setPace(ms) }
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (sel) Color.White else c.muted,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
 
         when (sweepState.phase) {
             SweepPhase.RUNNING, SweepPhase.PAUSED -> {
@@ -159,7 +188,20 @@ fun SweepScreen(
                             )
                         }
 
-                        Spacer(Modifier.height(18.dp))
+                        Spacer(Modifier.height(16.dp))
+
+                        if (sweepState.isAllCategoriesMode && cs != null) {
+                            Surface(shape = CircleShape, color = c.accentSoft) {
+                                Text(
+                                    text = cs.category.displayName.uppercase(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = c.accent,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                        }
 
                         Text(
                             text = cs?.brand ?: "Preparing...",
@@ -204,7 +246,7 @@ fun SweepScreen(
                             text = if (sweepState.phase == SweepPhase.PAUSED) {
                                 "Paused — tap IT REACTED! if it responded, or Back 1 Step if you tapped a split-second late."
                             } else {
-                                "Point top edge of your Oppo Reno 16 5G at the ${sweepState.category.shortName} and tap the button below the instant it reacts."
+                                "Point top edge of your Oppo Reno 16 5G at the device and tap IT REACTED! the instant it responds."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = c.muted,
@@ -292,7 +334,7 @@ fun SweepScreen(
                 var chosenName by remember(cs?.id, chosenRoom) {
                     mutableStateOf(
                         sweepState.suggestedRemoteName
-                            ?: "$chosenRoom ${cs?.brand ?: ""} ${sweepState.category.shortName}".trim()
+                            ?: "$chosenRoom ${cs?.brand ?: ""} ${sweepState.activeCategory.shortName}".trim()
                     )
                 }
 
@@ -308,7 +350,7 @@ fun SweepScreen(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "${cs?.variantLabel ?: ""} (${cs?.protocolLabel ?: ""})",
+                        text = "${sweepState.activeCategory.displayName} · ${cs?.variantLabel ?: ""} (${cs?.protocolLabel ?: ""})",
                         style = MaterialTheme.typography.bodyMedium,
                         color = c.muted
                     )
@@ -323,7 +365,7 @@ fun SweepScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        sweepState.category.verifyButtons.forEach { key ->
+                        sweepState.activeCategory.verifyButtons.forEach { key ->
                             RepeatableIrSurface(
                                 onTrigger = { controller.fireVerifyButton(key) },
                                 modifier = Modifier.weight(1f).height(56.dp),

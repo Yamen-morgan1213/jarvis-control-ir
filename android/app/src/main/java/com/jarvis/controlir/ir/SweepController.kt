@@ -25,9 +25,11 @@ enum class SweepPhase(val id: String) {
 data class SweepState(
     val phase: SweepPhase = SweepPhase.IDLE,
     val category: IrCategory = IrCategory.TV,
+    val isAllCategoriesMode: Boolean = false,
+    val deepScanEnabled: Boolean = true,
     val suggestedRemoteName: String? = null,
     val suggestedRoom: String = "Living Room",
-    val paceMs: Long = 1200L,
+    val paceMs: Long = 1100L,
     val currentIndex: Int = 0,
     val totalCodesets: Int = 0,
     val currentCodeset: IrCodeset? = null,
@@ -37,15 +39,20 @@ data class SweepState(
     val lastError: String? = null,
     val updatedAt: Long = System.currentTimeMillis()
 ) {
+    val activeCategory: IrCategory
+        get() = currentCodeset?.category ?: category
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("state", phase.id)
-        put("category", category.id)
+        put("category", if (isAllCategoriesMode) "all" else category.id)
+        put("deepScan", deepScanEnabled)
         if (!suggestedRemoteName.isNullOrBlank()) put("remoteName", suggestedRemoteName)
         put("room", suggestedRoom)
         put("paceMs", paceMs)
         put("currentIndex", currentIndex)
         put("totalCodesets", totalCodesets)
         currentCodeset?.let { cs ->
+            put("currentCategory", cs.category.id)
             put("currentBrand", cs.brand)
             put("currentCodesetId", cs.id)
             put("currentVariant", cs.variantLabel)
@@ -53,6 +60,7 @@ data class SweepState(
         }
         lockedRemote?.let { rem ->
             put("locked", true)
+            put("lockedCategory", rem.category.id)
             put("lockedBrand", rem.brand)
             put("lockedCodesetId", rem.codesetId)
             put("lockedRemoteName", rem.name)
@@ -65,11 +73,10 @@ data class SweepState(
 }
 
 /**
- * Live "I Don't Know the Brand" Auto-Sweep controller shared by BOTH the ColorOS UI
- * and Gemini's MCP tools (`ir_sweep_start`, `ir_sweep_status`, `ir_sweep_stop`).
- *
- * Fires test pulses through Egypt/MENA-prioritized brands at a crisp, configurable pace (~1.2s),
- * supports Pause / Resume / Back 1 Step / "IT REACTED!" -> Verify -> Lock & Save.
+ * Ultimate Live Auto-Sweep Controller supporting:
+ * 1) Category Auto-Sweep (Egypt/MENA brands + Deep Scan OEM boards)
+ * 2) Mega "ALL IR DEVICES" Sweep (`category == null`) firing across EVERY category & protocol
+ * 3) Live Pace adjustment (Fast 0.7s / Normal 1.1s / Slow 1.8s), Pause, Back 1 Step, Verify, 1-Tap Lock & Save!
  */
 class SweepController(
     private val hardware: IrHardwareEngine,
@@ -91,10 +98,11 @@ class SweepController(
     }
 
     fun start(
-        category: IrCategory,
+        category: IrCategory?, // null = MEGA ALL-DEVICE SWEEP across all categories!
         suggestedRemoteName: String? = null,
         suggestedRoom: String = "Living Room",
-        paceMs: Long = 1200L,
+        paceMs: Long = 1100L,
+        deepScan: Boolean = true,
         triggeredByMcp: Boolean = false
     ): Result<SweepState> {
         if (!hardware.hasIrEmitter()) {
@@ -102,26 +110,32 @@ class SweepController(
             publish(
                 SweepState(
                     phase = SweepPhase.STOPPED,
-                    category = category,
+                    category = category ?: IrCategory.TV,
+                    isAllCategoriesMode = category == null,
                     lastError = err
                 )
             )
             return Result.failure(IllegalStateException(err))
         }
 
-        val codesets = IrCatalog.codesetsForCategory(category)
+        val codesets = if (category == null) {
+            IrCatalog.megaSweepAllCodesets(includeDeepScan = deepScan)
+        } else {
+            IrCatalog.codesetsForCategory(category, includeDeepScan = deepScan)
+        }
         if (codesets.isEmpty()) {
-            val err = "No sweepable codesets available for category '${category.id}'."
-            return Result.failure(IllegalArgumentException(err))
+            return Result.failure(IllegalArgumentException("No sweepable codesets available."))
         }
 
         sweepJob?.cancel()
         queue = codesets
-        val clampedPace = paceMs.coerceIn(600L, 4000L)
+        val clampedPace = paceMs.coerceIn(500L, 4000L)
 
         val initial = SweepState(
             phase = SweepPhase.RUNNING,
-            category = category,
+            category = category ?: codesets[0].category,
+            isAllCategoriesMode = category == null,
+            deepScanEnabled = deepScan,
             suggestedRemoteName = suggestedRemoteName?.takeIf { it.isNotBlank() },
             suggestedRoom = suggestedRoom.ifBlank { "Living Room" },
             paceMs = clampedPace,
@@ -136,6 +150,10 @@ class SweepController(
         publish(initial)
         launchSweepLoop(startIndex = 0)
         return Result.success(_state.value)
+    }
+
+    fun setPace(paceMs: Long) {
+        publish(_state.value.copy(paceMs = paceMs.coerceIn(500L, 4000L)))
     }
 
     private fun launchSweepLoop(startIndex: Int) {
@@ -166,7 +184,6 @@ class SweepController(
                 if (_state.value.phase != SweepPhase.RUNNING) return@launch
                 idx++
                 if (idx >= queue.size) {
-                    // Completed full Egypt/MENA pass; pause at end so user can go Back 1 Step or restart
                     publish(_state.value.copy(phase = SweepPhase.PAUSED))
                     return@launch
                 }
@@ -190,9 +207,6 @@ class SweepController(
         }
     }
 
-    /**
-     * Steps back 1 codeset (super helpful when user tapped a split-second late) and fires that codeset once.
-     */
     fun stepBackAndFire() {
         val cur = _state.value
         if (queue.isEmpty()) return
@@ -215,20 +229,12 @@ class SweepController(
         }
     }
 
-    /**
-     * Called the instant the user taps the giant "IT REACTED!" button.
-     * Immediately halts the sweep and moves to VERIFYING so the user can test 1-2 extra keys or lock immediately.
-     */
     fun markReacted() {
         sweepJob?.cancel()
-        val cur = _state.value
-        if (cur.currentCodeset == null) return
-        publish(cur.copy(phase = SweepPhase.VERIFYING))
+        if (_state.value.currentCodeset == null) return
+        publish(_state.value.copy(phase = SweepPhase.VERIFYING))
     }
 
-    /**
-     * Fires a verification button on the currently paused/verifying codeset.
-     */
     fun fireVerifyButton(button: String) {
         val cs = _state.value.currentCodeset ?: return
         scope.launch {
@@ -239,9 +245,6 @@ class SweepController(
         }
     }
 
-    /**
-     * User says "No, try next" during verification — seamlessly resumes sweep on the next codeset.
-     */
     fun rejectAndContinue() {
         val cur = _state.value
         if (queue.isEmpty()) return
@@ -250,10 +253,6 @@ class SweepController(
         launchSweepLoop(nextIdx)
     }
 
-    /**
-     * Locks the verified codeset, saves the remote permanently into the app, and broadcasts
-     * LOCKED state so Gemini (`ir_sweep_status`) immediately gets full control!
-     */
     fun lockAndSave(customName: String?, customRoom: String?): SavedRemote? {
         sweepJob?.cancel()
         val cur = _state.value

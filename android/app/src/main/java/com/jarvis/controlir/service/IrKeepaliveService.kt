@@ -477,24 +477,40 @@ class IrKeepaliveService : Service() {
                 "No built-in IR blaster hardware detected on this phone (ConsumerIrManager.hasIrEmitter() == false)."
             )
         }
-        val categoryId = payload.optString("category")
-        val brandQuery = payload.optString("brand")
-        val category = IrCategory.fromId(categoryId)
-            ?: return Triple(false, null, "Unknown IR category '$categoryId'.")
+        val categoryId = payload.optString("category").trim()
+        val brandQuery = payload.optString("brand").trim()
+        val requestedCat = if (categoryId.equals("all", ignoreCase = true) || categoryId.isEmpty()) {
+            null
+        } else {
+            IrCategory.fromId(categoryId)
+                ?: return Triple(false, null, "Unknown IR category '$categoryId'.")
+        }
 
-        val variants = IrCatalog.findCodesets(category, brandQuery)
+        val variants = if (requestedCat != null) {
+            IrCatalog.findCodesets(requestedCat, brandQuery)
+        } else {
+            IrCatalog.allCodesets.filter {
+                it.brand.contains(brandQuery, ignoreCase = true) ||
+                    brandQuery.contains(it.brand, ignoreCase = true) ||
+                    it.variantLabel.contains(brandQuery, ignoreCase = true)
+            }
+        }
         if (variants.isEmpty()) {
+            val available = if (requestedCat != null) {
+                IrCatalog.brandsForCategory(requestedCat).joinToString(", ")
+            } else {
+                "Use ir_sweep_start(category='all') or ir_send_raw(protocol=...)"
+            }
             return Triple(
                 false,
                 null,
-                "No codeset found for brand '$brandQuery' in category '${category.id}'. Available brands: ${
-                    IrCatalog.brandsForCategory(category).joinToString(", ")
-                }."
+                "No codeset found for brand '$brandQuery' in category '${requestedCat?.id ?: "all"}'. Available: $available."
             )
         }
 
         val idx = payload.optInt("codeset_index", 0).coerceIn(0, variants.lastIndex)
         val codeset = variants[idx]
+        val category = codeset.category
         val button = payload.optString("button").takeIf { it.isNotBlank() && it != "null" }
         val repeat = payload.optInt("repeat", 1).coerceIn(1, 20)
         val seqArr = payload.optJSONArray("sequence")
@@ -596,25 +612,30 @@ class IrKeepaliveService : Service() {
     }
 
     private fun executeSweepStart(payload: JSONObject): Triple<Boolean, JSONObject?, String?> {
-        val catId = payload.optString("category")
-        val cat = IrCategory.fromId(catId)
-            ?: return Triple(false, null, "Invalid sweep category '$catId'.")
+        val catId = payload.optString("category", "all").trim()
+        val isAll = catId.isEmpty() || catId.equals("all", ignoreCase = true) || catId.equals("any", ignoreCase = true)
+        val cat = if (isAll) null else {
+            IrCategory.fromId(catId)
+                ?: return Triple(false, null, "Invalid sweep category '$catId'. Use 'all', tv, ac, camera, cctv, receiver, fan, projector, audio, led, media, or appliance.")
+        }
         val remoteName = payload.optString("remote_name").takeIf { it.isNotBlank() && it != "null" }
         val room = payload.optString("room").takeIf { it.isNotBlank() && it != "null" } ?: "Living Room"
-        val paceMs = payload.optLong("pace_ms", 1200L).coerceIn(600L, 4000L)
+        val paceMs = payload.optLong("pace_ms", 1100L).coerceIn(500L, 4000L)
+        val deepScan = payload.optBoolean("deep_scan", true)
 
         val started = app.sweepController.start(
             category = cat,
             suggestedRemoteName = remoteName,
             suggestedRoom = room,
             paceMs = paceMs,
+            deepScan = deepScan,
             triggeredByMcp = true
         )
 
         return started.fold(
             onSuccess = { sweepState ->
-                // Launch the app's Sweep screen OR show sleek floating overlay + high-priority notification
-                postSweepNotification(cat.displayName)
+                val label = cat?.displayName ?: "ALL IR Devices"
+                postSweepNotification(label)
                 if (!app.sweepOverlay.canShowOverlay()) {
                     try {
                         val openIntent = Intent(this, MainActivity::class.java).apply {
@@ -623,13 +644,12 @@ class IrKeepaliveService : Service() {
                         }
                         startActivity(openIntent)
                     } catch (_: Throwable) {
-                        // High-priority notification allows 1-tap launch if background activity starts are restricted
                     }
                 }
                 Triple(true, JSONObject().apply {
                     put("started", true)
                     put("overlayActive", app.sweepOverlay.canShowOverlay())
-                    put("instructions", "Point Oppo Reno 16 at the ${cat.displayName} and tap the giant 'IT REACTED!' button the instant it responds. Poll ir_sweep_status to get the locked brand and full control.")
+                    put("instructions", "Point Oppo Reno 16 at the $label and tap the giant 'IT REACTED!' button the instant it responds. Poll ir_sweep_status to get the locked brand and full control.")
                     put("sweepState", sweepState.toJson())
                 }, null)
             },
@@ -646,21 +666,33 @@ class IrKeepaliveService : Service() {
             )
         }
         val pronto = payload.optString("pronto_hex").takeIf { it.isNotBlank() && it != "null" }
+        val protocol = payload.optString("protocol").takeIf { it.isNotBlank() && it != "null" }
         val repeat = payload.optInt("repeat", 1).coerceIn(1, 10)
         val saveAs = payload.optString("save_as").takeIf { it.isNotBlank() && it != "null" }
         val buttonName = payload.optString("button_name").takeIf { it.isNotBlank() && it != "null" } ?: "CUSTOM"
         val room = payload.optString("room").takeIf { it.isNotBlank() && it != "null" } ?: "Living Room"
 
-        val signal = if (pronto != null) {
-            IrProtocols.decodeProntoHex(pronto).getOrElse {
+        val signal = when {
+            pronto != null -> IrProtocols.decodeProntoHex(pronto).getOrElse {
                 return Triple(false, null, it.message ?: "Invalid Pronto Hex string.")
             }
-        } else {
-            val hz = payload.optInt("carrier_hz", 38000)
-            val arr = payload.optJSONArray("pattern_us")
-                ?: return Triple(false, null, "Provide either pronto_hex or carrier_hz + pattern_us.")
-            val pat = IntArray(arr.length()) { arr.optInt(it) }
-            com.jarvis.controlir.ir.IrSignal(hz, pat, "RAW")
+            protocol != null -> {
+                val hexStr = payload.optString("hex").takeIf { it.isNotBlank() && it != "null" }
+                val hexLong = hexStr?.removePrefix("0x")?.removePrefix("0X")?.toLongOrNull(16)
+                val addr = payload.optInt("address", 0)
+                val subAddr = payload.optInt("sub_address", 0)
+                val cmd = payload.optInt("command", 0)
+                IrProtocols.synthesize(protocol, addr, subAddr, cmd, hexLong).getOrElse {
+                    return Triple(false, null, it.message ?: "Protocol synthesis failed.")
+                }
+            }
+            else -> {
+                val hz = payload.optInt("carrier_hz", 38000)
+                val arr = payload.optJSONArray("pattern_us")
+                    ?: return Triple(false, null, "Provide 'pronto_hex', 'protocol' (e.g. nec/samsung32/sony20/rc5/rc6/canon/nikon), OR 'carrier_hz' + 'pattern_us'.")
+                val pat = IntArray(arr.length()) { arr.optInt(it) }
+                com.jarvis.controlir.ir.IrSignal(hz, pat, "RAW")
+            }
         }
 
         val report = app.hardware.transmit(signal, repeat = repeat)

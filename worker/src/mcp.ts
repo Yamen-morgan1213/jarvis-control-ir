@@ -3,7 +3,7 @@ import type { CommandResult, IrDevicePoolDO } from "./pool-do";
 
 const SERVER_INFO = {
   name: "jarvis-control-ir",
-  version: "1.0.0",
+  version: "1.1.0",
 };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-03-26", "2024-11-05"];
@@ -36,15 +36,18 @@ const AC_STATE_SCHEMA = {
 };
 
 const CATEGORY_ENUM = [
+  "all",
   "tv",
   "ac",
   "camera",
+  "cctv",
+  "receiver",
   "fan",
   "projector",
-  "receiver",
   "audio",
   "led",
   "media",
+  "appliance",
   "raw",
 ];
 
@@ -63,18 +66,18 @@ export const MCP_TOOLS = [
   {
     name: "ir_list_catalog",
     description:
-      "List supported IR device categories (TV, AC, Camera, Fan, Projector, Receiver, Audio, LED Strip, Media/DVD, Raw), Egypt/MENA-prioritized brands, codeset counts, and available buttons.",
+      "List all 12 supported IR device categories (TV, AC, DSLR/Mirrorless Camera, Security CCTV/PTZ/DVR, Satellite Receiver, Fan/Cooler, Projector, Soundbar/Audio, RGB LED/Lamps, DVD/TV Box/Console, Smart Home/Vacuums/Curtains/Car/HDMI, Raw IR Forge), Egypt/MENA-prioritized brands, and available buttons.",
     inputSchema: {
       type: "object",
       properties: {
         category: {
           type: "string",
           enum: CATEGORY_ENUM,
-          description: "Optional category filter. Omit to list all 10 categories.",
+          description: "Optional category filter. Omit or use 'all' to list all 12 categories.",
         },
         query: {
           type: "string",
-          description: "Optional brand search query (e.g. 'Tornado', 'Carrier', 'Canon', 'beIN').",
+          description: "Optional brand search query (e.g. 'Tornado', 'Carrier', 'Canon', 'Hikvision', 'Roomba', 'beIN').",
         },
         device: DEVICE_PARAM,
       },
@@ -90,11 +93,11 @@ export const MCP_TOOLS = [
       properties: {
         remote_name: {
           type: "string",
-          description: "Saved remote name (case-insensitive exact or partial match, e.g. 'Living Room TV', 'Bedroom AC', 'Canon Camera').",
+          description: "Saved remote name (case-insensitive exact or partial match, e.g. 'Living Room TV', 'Bedroom AC', 'Canon Camera', 'Shop Hikvision').",
         },
         button: {
           type: "string",
-          description: "Button key to fire (e.g. 'POWER', 'VOL_UP', 'MUTE', 'SHUTTER', 'SHUTTER_2S', 'RED', 'COOL_24'). Optional if sequence or ac_state is provided.",
+          description: "Button key to fire (e.g. 'POWER', 'VOL_UP', 'MUTE', 'SHUTTER', 'SHUTTER_2S', 'VIDEO_REC', 'QUAD', 'RED', 'COOL_24', 'CLEAN'). Optional if sequence or ac_state is provided.",
         },
         repeat: {
           type: "integer",
@@ -106,7 +109,7 @@ export const MCP_TOOLS = [
           type: "array",
           items: { type: "string" },
           maxItems: 25,
-          description: "Batched sequence of buttons in one call. Supports 'BTN*N' repeat syntax (e.g. ['POWER', 'WAIT:500', 'VOL_UP*3']).",
+          description: "Batched sequence of buttons in one call. Supports 'BTN*N' repeat and 'WAIT:ms' syntax.",
         },
         ac_state: AC_STATE_SCHEMA,
         device: DEVICE_PARAM,
@@ -116,7 +119,7 @@ export const MCP_TOOLS = [
   {
     name: "ir_send_brand",
     description:
-      "Transmit directly by category + brand even before saving a remote (e.g. 'turn off the Samsung TV in front of me' or 'trigger Canon camera shutter').",
+      "Transmit directly by category + brand even before saving a remote (e.g. 'turn off Samsung TV', 'trigger Canon camera shutter', 'open Hikvision CCTV menu', 'start Roomba'). Use category='all' to search across all categories.",
     inputSchema: {
       type: "object",
       required: ["category", "brand"],
@@ -124,15 +127,15 @@ export const MCP_TOOLS = [
         category: {
           type: "string",
           enum: CATEGORY_ENUM,
-          description: "Device category (tv, ac, camera, fan, projector, receiver, audio, led, media).",
+          description: "Device category (all, tv, ac, camera, cctv, receiver, fan, projector, audio, led, media, appliance).",
         },
         brand: {
           type: "string",
-          description: "Brand name (e.g. 'Samsung', 'LG', 'Tornado', 'Carrier', 'Canon', 'beIN', '24-Key RGB Strip').",
+          description: "Brand name (e.g. 'Samsung', 'LG', 'Tornado', 'Carrier', 'Canon', 'Nikon', 'Sony', 'Hikvision', 'Dahua', 'beIN', 'Roomba', '24-Key RGB Strip').",
         },
         button: {
           type: "string",
-          description: "Button key (e.g. 'POWER', 'VOL_UP', 'SHUTTER'). Optional if sequence or ac_state is provided.",
+          description: "Button key (e.g. 'POWER', 'VOL_UP', 'SHUTTER', 'MENU'). Optional if sequence or ac_state is provided.",
         },
         codeset_index: {
           type: "integer",
@@ -155,7 +158,7 @@ export const MCP_TOOLS = [
         ac_state: AC_STATE_SCHEMA,
         save_as: {
           type: "string",
-          description: "Optional remote name to immediately save this verified brand+codeset permanently into the app (e.g. 'Living Room TV').",
+          description: "Optional remote name to immediately save this verified brand+codeset permanently into the app.",
         },
         room: {
           type: "string",
@@ -168,15 +171,18 @@ export const MCP_TOOLS = [
   {
     name: "ir_sweep_start",
     description:
-      "Start the live 'I Don't Know the Brand' auto-sweep on the phone for a category (TV, AC, Camera, Fan, Projector, Receiver, Audio, LED, Media). Opens the live sweep screen/overlay with the current brand and a giant 'IT REACTED!' button so the user points the Oppo Reno 16 and taps when the device responds. Poll ir_sweep_status afterwards.",
+      "Start the live 'I Don't Know the Brand' auto-sweep on the phone. Supports ANY specific category (tv, ac, camera, cctv, receiver, fan, projector, audio, led, media, appliance) OR category='all' (Mega-Sweep firing across EVERY category + deep OEM boards!) so you can detect and lock literally ANY unknown IR device. Opens the live screen/floating overlay with a giant 'IT REACTED!' button. Poll ir_sweep_status afterwards.",
     inputSchema: {
       type: "object",
-      required: ["category"],
       properties: {
         category: {
           type: "string",
-          enum: ["tv", "ac", "camera", "fan", "projector", "receiver", "audio", "led", "media"],
-          description: "Device category to auto-sweep through Egypt/MENA-prioritized brands.",
+          enum: ["all", "tv", "ac", "camera", "cctv", "receiver", "fan", "projector", "audio", "led", "media", "appliance"],
+          description: "Category to sweep, or 'all' to Mega-Sweep across every IR device category (default 'all').",
+        },
+        deep_scan: {
+          type: "boolean",
+          description: "Include universal generic China/OEM NEC board addresses for unlisted no-name devices (default true).",
         },
         remote_name: {
           type: "string",
@@ -188,9 +194,9 @@ export const MCP_TOOLS = [
         },
         pace_ms: {
           type: "integer",
-          minimum: 600,
+          minimum: 500,
           maximum: 4000,
-          description: "Milliseconds between test pulses (default 1200ms).",
+          description: "Milliseconds between test pulses (default 1100ms).",
         },
         device: DEVICE_PARAM,
       },
@@ -199,7 +205,7 @@ export const MCP_TOOLS = [
   {
     name: "ir_sweep_status",
     description:
-      "Check the live status of an 'I Don't Know the Brand' sweep (idle, running, paused, verifying, locked, stopped). Once the user taps 'IT REACTED!' and locks the remote, returns the locked brand, codesetId, saved remote_name, and availableButtons so you immediately have full control.",
+      "Check the live status of an 'I Don't Know the Brand' sweep (idle, running, paused, verifying, locked, stopped). Once the user taps 'IT REACTED!' and locks the remote, returns the locked category, brand, codesetId, saved remote_name, and availableButtons so you immediately have full control.",
     inputSchema: {
       type: "object",
       properties: {
@@ -220,10 +226,22 @@ export const MCP_TOOLS = [
   {
     name: "ir_send_raw",
     description:
-      "Transmit any raw IR signal for unlisted hardware by providing either (1) carrier_hz + pattern_us (alternating on/off microseconds) OR (2) pronto_hex (CCF Pronto Hex string). Optionally save it as a custom button inside the app.",
+      "Transmit ANY unlisted IR signal on Earth using (1) protocol forge (protocol + hex or address/command), (2) pronto_hex (CCF Pronto Hex), OR (3) carrier_hz + pattern_us (microseconds). Optionally save it permanently as a custom button inside the app.",
     inputSchema: {
       type: "object",
       properties: {
+        protocol: {
+          type: "string",
+          enum: ["nec", "necx", "samsung32", "sony12", "sony15", "sony20", "rc5", "rc6", "panasonic", "jvc", "sharp15", "lg28", "dish", "canon", "nikon", "pentax", "apple", "roomba"],
+          description: "Dynamic Protocol Forge: synthesize a real IR bit-frame directly on the phone.",
+        },
+        hex: {
+          type: "string",
+          description: "Optional hex code for protocol forge (e.g. '0x20DF10EF' for NEC, '0xB4B8F' for Sony20).",
+        },
+        address: { type: "integer", description: "Optional integer address byte for protocol forge." },
+        sub_address: { type: "integer", description: "Optional integer sub-address/extended byte for protocol forge." },
+        command: { type: "integer", description: "Optional integer command byte for protocol forge." },
         carrier_hz: {
           type: "integer",
           minimum: 15000,
@@ -239,7 +257,7 @@ export const MCP_TOOLS = [
         },
         pronto_hex: {
           type: "string",
-          description: "Standard CCF Pronto Hex string (e.g. '0000 006D 0022 0002 ...'). Overrides carrier_hz and pattern_us.",
+          description: "Standard CCF Pronto Hex string (e.g. '0000 006D 0022 0002 ...').",
         },
         repeat: {
           type: "integer",
@@ -249,7 +267,7 @@ export const MCP_TOOLS = [
         },
         save_as: {
           type: "string",
-          description: "Optional custom remote name to save this raw button into.",
+          description: "Optional custom remote name to save this signal into.",
         },
         button_name: {
           type: "string",
@@ -333,7 +351,8 @@ async function dispatchToolCall(
     }
 
     case "ir_list_catalog": {
-      const category = asString(args.category)?.toLowerCase();
+      const rawCat = asString(args.category)?.toLowerCase();
+      const category = rawCat === "all" ? undefined : rawCat;
       const query = asString(args.query);
       const live = await stub.invokeCommand({
         device,
@@ -347,7 +366,7 @@ async function dispatchToolCall(
       }
       return textResult({
         source: "worker_catalog_index",
-        note: "Phone currently offline; returning Egypt/MENA-prioritized catalog index.",
+        note: "Phone currently offline; returning Egypt/MENA-prioritized 12-category catalog index.",
         categories: filterFallbackCatalog(category, query),
       });
     }
@@ -435,18 +454,17 @@ async function dispatchToolCall(
     }
 
     case "ir_sweep_start": {
-      const category = asString(args.category)?.toLowerCase();
-      if (!category) {
-        return textResult({ error: "category is required (tv, ac, camera, fan, projector, receiver, audio, led, media)." }, true);
-      }
+      const category = asString(args.category)?.toLowerCase() ?? "all";
+      const deepScan = typeof args.deep_scan === "boolean" ? args.deep_scan : true;
       const remoteName = asString(args.remote_name);
       const room = asString(args.room);
-      const paceMs = asInt(args.pace_ms, 1200, 600, 4000);
+      const paceMs = asInt(args.pace_ms, 1100, 500, 4000);
       const res = await stub.invokeCommand({
         device,
         action: "sweep_start",
         payloadJson: JSON.stringify({
           category,
+          deep_scan: deepScan,
           remote_name: remoteName ?? null,
           room: room ?? null,
           pace_ms: paceMs,
@@ -489,6 +507,11 @@ async function dispatchToolCall(
 
     case "ir_send_raw": {
       const prontoHex = asString(args.pronto_hex);
+      const protocol = asString(args.protocol)?.toLowerCase();
+      const hex = asString(args.hex);
+      const address = typeof args.address === "number" && Number.isFinite(args.address) ? Math.round(args.address) : 0;
+      const subAddress = typeof args.sub_address === "number" && Number.isFinite(args.sub_address) ? Math.round(args.sub_address) : 0;
+      const command = typeof args.command === "number" && Number.isFinite(args.command) ? Math.round(args.command) : 0;
       const patternUs = Array.isArray(args.pattern_us)
         ? args.pattern_us
             .filter((n): n is number => typeof n === "number" && Number.isFinite(n) && n > 0)
@@ -503,9 +526,9 @@ async function dispatchToolCall(
       const buttonName = asString(args.button_name);
       const room = asString(args.room);
 
-      if (!prontoHex && (!carrierHz || !patternUs || patternUs.length < 2)) {
+      if (!prontoHex && !protocol && (!carrierHz || !patternUs || patternUs.length < 2)) {
         return textResult(
-          { error: "Provide either 'pronto_hex' OR both 'carrier_hz' and 'pattern_us' (>= 2 ints)." },
+          { error: "Provide 'protocol' (forge), 'pronto_hex', OR both 'carrier_hz' and 'pattern_us' (>= 2 ints)." },
           true
         );
       }
@@ -514,6 +537,11 @@ async function dispatchToolCall(
         device,
         action: "send_raw",
         payloadJson: JSON.stringify({
+          protocol: protocol ?? null,
+          hex: hex ?? null,
+          address,
+          sub_address: subAddress,
+          command,
           carrier_hz: carrierHz ?? null,
           pattern_us: patternUs ?? null,
           pronto_hex: prontoHex ?? null,

@@ -302,7 +302,7 @@ fun SettingsScreen(
                 color = c.muted
             )
             Text(
-                text = "Offline Codesets Loaded: ${IrCatalog.allCodesets.size} profiles across all 10 categories",
+                text = "Offline Codesets Loaded: ${IrCatalog.allCodesets.size} profiles + ${IrCatalog.deepScanUniversalCodesets.size} Deep Scan boards across all 12 categories",
                 style = MaterialTheme.typography.bodyMedium,
                 color = c.muted
             )

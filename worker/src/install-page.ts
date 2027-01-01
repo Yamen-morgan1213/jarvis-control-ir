@@ -122,7 +122,7 @@ export function renderInstallPage(model: InstallPageModel): string {
     <p>Full-capacity hardware IR blaster remote for Oppo Reno 16 5G &mdash; pre-linked to your permanent Gemini MCP relay with 1-tap in-app updates.</p>
     <a class="btn" href="${model.apkDownloadPath}">Download Signed APK (${model.sizeLabel})</a>
     <a class="btn btn-ghost" href="${model.githubReleaseUrl}" target="_blank" rel="noopener">View on GitHub Releases</a>
-    <div class="meta">TV &middot; AC &middot; Camera &middot; Fan &middot; Projector &middot; Receiver &middot; Audio &middot; LED &middot; Raw Lab</div>
+    <div class="meta">TV &middot; AC &middot; DSLR &amp; CCTV Cameras &middot; Fan &middot; Projector &middot; Receiver &middot; Audio &middot; LED &middot; Smart Home &middot; Mega-Sweep &middot; Raw Forge</div>
     <ol>
       <li>Tap <strong>Download Signed APK</strong> and install it.</li>
       <li>Open <strong>Jarvis Control IR</strong> &mdash; it connects automatically to your MCP relay.</li>

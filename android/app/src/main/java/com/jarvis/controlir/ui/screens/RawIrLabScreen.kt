@@ -70,24 +70,42 @@ fun RawIrLabScreen(
     val c = LocalColorOs.current
     val scope = rememberCoroutineScope()
 
-    var mode by remember { mutableIntStateOf(0) } // 0 = Raw Hz + Pattern, 1 = Pronto Hex
+    var mode by remember { mutableIntStateOf(0) } // 0 = Raw Hz + Pattern, 1 = Pronto Hex, 2 = Protocol Forge
     var carrierHzText by remember { mutableStateOf("38000") }
     var patternText by remember { mutableStateOf("9000, 4500, 562, 562, 562, 1687, 562, 562, 562, 40000") }
     var prontoText by remember {
         mutableStateOf("0000 006D 0000 0002 0013 011F 0013 0180")
     }
+    var forgeProtocol by remember { mutableStateOf("nec") }
+    var forgeHexOrAddr by remember { mutableStateOf("0x20DF10EF") }
+    var forgeCmd by remember { mutableStateOf("0x08") }
     var remoteName by remember { mutableStateOf(initialRemoteName) }
     var roomName by remember { mutableStateOf("Living Room") }
     var buttonLabel by remember { mutableStateOf("CUSTOM_1") }
     var statusMsg by remember { mutableStateOf<String?>(null) }
     var statusIsError by remember { mutableStateOf(false) }
 
-    val parsedSignal = remember(mode, carrierHzText, patternText, prontoText) {
-        if (mode == 0) {
-            val hz = carrierHzText.trim().toIntOrNull() ?: 38000
-            IrProtocols.parseRawPattern(hz, patternText)
-        } else {
-            IrProtocols.decodeProntoHex(prontoText)
+    val parsedSignal = remember(mode, carrierHzText, patternText, prontoText, forgeProtocol, forgeHexOrAddr, forgeCmd) {
+        when (mode) {
+            0 -> {
+                val hz = carrierHzText.trim().toIntOrNull() ?: 38000
+                IrProtocols.parseRawPattern(hz, patternText)
+            }
+            1 -> IrProtocols.decodeProntoHex(prontoText)
+            else -> {
+                val rawHex = forgeHexOrAddr.trim().removePrefix("0x").removePrefix("0X")
+                val asHexLong = if (rawHex.length > 4) rawHex.toLongOrNull(16) else null
+                val addr = rawHex.toIntOrNull(16) ?: forgeHexOrAddr.trim().toIntOrNull() ?: 0
+                val cmd = forgeCmd.trim().removePrefix("0x").removePrefix("0X").toIntOrNull(16)
+                    ?: forgeCmd.trim().toIntOrNull() ?: 0
+                IrProtocols.synthesize(
+                    protocol = forgeProtocol,
+                    address = addr and 0xFF,
+                    subAddress = (addr ushr 8) and 0xFF,
+                    command = cmd,
+                    hexValue = asHexLong
+                )
+            }
         }
     }
 
@@ -109,7 +127,7 @@ fun RawIrLabScreen(
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = c.ink)
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text("Raw IR Lab", style = MaterialTheme.typography.titleLarge, color = c.ink)
+                Text("Raw IR Lab & Forge", style = MaterialTheme.typography.titleLarge, color = c.ink)
                 Text("Transmit or save literally any IR signal on Earth", style = MaterialTheme.typography.bodyMedium, color = c.muted)
             }
             IrPulseIndicator(lastPulseAtMs = lastPulseAtMs)
@@ -138,7 +156,7 @@ fun RawIrLabScreen(
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            listOf("Carrier Hz + Pattern (µs)", "Pronto Hex (CCF)").forEachIndexed { idx, title ->
+            listOf("Raw µs", "Pronto Hex", "Protocol Forge").forEachIndexed { idx, title ->
                 val sel = idx == mode
                 Box(
                     modifier = Modifier
@@ -156,61 +174,109 @@ fun RawIrLabScreen(
 
         // Input Card
         ColorOsCard(modifier = Modifier.fillMaxWidth()) {
-            if (mode == 0) {
-                OutlinedTextField(
-                    value = carrierHzText,
-                    onValueChange = { carrierHzText = it },
-                    label = { Text("Carrier Frequency (Hz)") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = patternText,
-                    onValueChange = { patternText = it },
-                    label = { Text("Alternating Mark/Space Pattern (µs)") },
-                    minLines = 3,
-                    maxLines = 6,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Surface(
-                        shape = CircleShape,
-                        color = c.cardAlt,
-                        modifier = Modifier.clip(CircleShape).clickable {
-                            carrierHzText = "32768"
-                            patternText = "488, 7330, 488, 10000"
-                            buttonLabel = "CANON_SHUTTER"
+            when (mode) {
+                0 -> {
+                    OutlinedTextField(
+                        value = carrierHzText,
+                        onValueChange = { carrierHzText = it },
+                        label = { Text("Carrier Frequency (Hz)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = patternText,
+                        onValueChange = { patternText = it },
+                        label = { Text("Alternating Mark/Space Pattern (µs)") },
+                        minLines = 3,
+                        maxLines = 6,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = CircleShape,
+                            color = c.cardAlt,
+                            modifier = Modifier.clip(CircleShape).clickable {
+                                carrierHzText = "32768"
+                                patternText = "488, 7330, 488, 10000"
+                                buttonLabel = "CANON_SHUTTER"
+                            }
+                        ) {
+                            Text("Canon RC-6", style = MaterialTheme.typography.labelSmall, color = c.ink, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
                         }
-                    ) {
-                        Text("Canon RC-6", style = MaterialTheme.typography.labelSmall, color = c.ink, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = c.cardAlt,
-                        modifier = Modifier.clip(CircleShape).clickable {
-                            val lg = IrProtocols.necMsb32(0x20DF10EF)
-                            carrierHzText = lg.carrierHz.toString()
-                            patternText = lg.patternUs.joinToString(", ")
-                            buttonLabel = "LG_POWER"
+                        Surface(
+                            shape = CircleShape,
+                            color = c.cardAlt,
+                            modifier = Modifier.clip(CircleShape).clickable {
+                                val lg = IrProtocols.necMsb32(0x20DF10EF)
+                                carrierHzText = lg.carrierHz.toString()
+                                patternText = lg.patternUs.joinToString(", ")
+                                buttonLabel = "LG_POWER"
+                            }
+                        ) {
+                            Text("LG TV Power", style = MaterialTheme.typography.labelSmall, color = c.ink, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
                         }
-                    ) {
-                        Text("LG TV Power", style = MaterialTheme.typography.labelSmall, color = c.ink, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
                     }
                 }
-            } else {
-                OutlinedTextField(
-                    value = prontoText,
-                    onValueChange = { prontoText = it },
-                    label = { Text("Pronto Hex (0000 ...)") },
-                    minLines = 4,
-                    maxLines = 8,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                1 -> {
+                    OutlinedTextField(
+                        value = prontoText,
+                        onValueChange = { prontoText = it },
+                        label = { Text("Pronto Hex (0000 ...)") },
+                        minLines = 4,
+                        maxLines = 8,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                else -> {
+                    Text("Synthesize any IR protocol bit-frame", style = MaterialTheme.typography.labelLarge, color = c.muted)
+                    Spacer(Modifier.height(8.dp))
+                    val protos = listOf("nec", "necx", "samsung32", "sony12", "sony20", "rc5", "rc6", "panasonic", "jvc", "sharp15", "dish", "canon", "nikon", "roomba")
+                    protos.chunked(4).forEach { row ->
+                        Row(modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            row.forEach { p ->
+                                val sel = forgeProtocol == p
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (sel) c.accent else c.cardAlt,
+                                    modifier = Modifier.weight(1f).clip(CircleShape).clickable { forgeProtocol = p }
+                                ) {
+                                    Text(
+                                        text = p.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (sel) Color.White else c.ink,
+                                        modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = forgeHexOrAddr,
+                            onValueChange = { forgeHexOrAddr = it },
+                            label = { Text("Hex32 or Addr") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1.3f)
+                        )
+                        OutlinedTextField(
+                            value = forgeCmd,
+                            onValueChange = { forgeCmd = it },
+                            label = { Text("Cmd Hex") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
 
             Spacer(Modifier.height(14.dp))

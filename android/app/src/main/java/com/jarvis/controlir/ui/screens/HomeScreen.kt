@@ -27,12 +27,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.jarvis.controlir.McpConnectionState
+import com.jarvis.controlir.ir.IrCatalog
 import com.jarvis.controlir.ir.IrCategory
 import com.jarvis.controlir.ir.SavedRemote
 import com.jarvis.controlir.ir.SweepPhase
@@ -81,7 +83,8 @@ fun HomeScreen(
     onOpenRemote: (SavedRemote) -> Unit,
     onQuickPower: (SavedRemote) -> Unit,
     onAddDevice: () -> Unit,
-    onOpenRawLab: () -> Unit,
+    onSelectCategoryDirectly: (IrCategory) -> Unit,
+    onStartMegaSweepAll: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenActiveSweep: () -> Unit,
     onDownloadUpdate: (ReleaseInfo) -> Unit,
@@ -133,7 +136,7 @@ fun HomeScreen(
                             color = c.ink
                         )
                         Text(
-                            text = if (remotes.isEmpty()) "Full-Capacity Hardware Remote" else "${remotes.size} saved remote${if (remotes.size == 1) "" else "s"}",
+                            text = "Ultimate · ${IrCatalog.allCodesets.size}+ IR profiles · All 12 categories",
                             style = MaterialTheme.typography.bodyMedium,
                             color = c.muted
                         )
@@ -172,7 +175,7 @@ fun HomeScreen(
                 }
             }
 
-            // Active Sweep Banner (when Jarvis/Gemini triggered sweep or user paused it)
+            // Active Sweep Banner
             if (sweepState.phase == SweepPhase.RUNNING ||
                 sweepState.phase == SweepPhase.PAUSED ||
                 sweepState.phase == SweepPhase.VERIFYING
@@ -188,7 +191,7 @@ fun HomeScreen(
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Auto-Sweep Active · ${sweepState.category.displayName}",
+                                    text = "Auto-Sweep Active · ${if (sweepState.isAllCategoriesMode) "ALL IR Devices" else sweepState.category.displayName}",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = c.ink
                                 )
@@ -203,7 +206,7 @@ fun HomeScreen(
                 }
             }
 
-            // Hardware Emitter Notice (only shown if device lacks ConsumerIrManager emitter)
+            // Hardware Emitter Notice (only if device has no IR blaster)
             if (!hasIrEmitter) {
                 item(span = { GridItemSpan(2) }) {
                     ColorOsCard(
@@ -215,7 +218,7 @@ fun HomeScreen(
                             Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = c.warning)
                             Spacer(Modifier.width(10.dp))
                             Text(
-                                text = "No built-in IR blaster detected on this phone (hasIrEmitter = false). Install on your Oppo Reno 16 5G for hardware blasting.",
+                                text = "No built-in IR blaster detected on this device (hasIrEmitter = false).",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = c.ink
                             )
@@ -224,113 +227,131 @@ fun HomeScreen(
                 }
             }
 
-            // Quick Action Bar: Room Chips + Raw IR Lab Pill
+            // Hero Action Card: "Don't Know the Brand? Auto-Sweep ANY IR Device"
             item(span = { GridItemSpan(2) }) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                ColorOsCard(
+                    containerColor = c.accentSoft,
+                    borderColor = c.accent.copy(alpha = 0.35f),
+                    padding = PaddingValues(16.dp),
+                    onClick = onStartMegaSweepAll
                 ) {
-                    LazyRow(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(rooms) { room ->
-                            val selected = room == selectedRoom
-                            Surface(
-                                shape = CircleShape,
-                                color = if (selected) c.ink else c.card,
-                                border = androidx.compose.foundation.BorderStroke(
-                                    1.dp,
-                                    if (selected) c.ink else c.border
-                                ),
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable { selectedRoom = room }
-                            ) {
-                                Text(
-                                    text = room,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (selected) c.canvas else c.muted,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Surface(
-                        shape = CircleShape,
-                        color = c.card,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, c.border),
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable(onClick = onOpenRawLab)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Rounded.Tune,
-                                contentDescription = "Raw IR Lab",
-                                tint = c.accent,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(5.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconBadge(Icons.Rounded.AutoFixHigh, c.accent, size = 46.dp, iconSize = 24.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Raw Lab",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = c.ink,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Empty State OR Saved Remotes Grid
-            if (filtered.isEmpty()) {
-                item(span = { GridItemSpan(2) }) {
-                    ColorOsCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        padding = PaddingValues(24.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            IconBadge(Icons.Rounded.Radar, c.accent, size = 56.dp, iconSize = 28.dp)
-                            Spacer(Modifier.height(14.dp))
-                            Text(
-                                text = "No remotes added yet",
-                                style = MaterialTheme.typography.titleLarge,
+                                text = "Don't Know the Brand? Sweep Everything",
+                                style = MaterialTheme.typography.titleMedium,
                                 color = c.ink
                             )
-                            Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "Control TVs, ACs, DSLR Cameras, Fans, Projectors, Nilesat Receivers, Audio, LED Strips, or any Raw IR signal — or tap Auto Sweep if you don't know the brand.",
+                                text = "Fires ALL IR protocols & Egypt brands automatically — tap IT REACTED! to detect & unlock full control.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = c.muted
                             )
-                            Spacer(Modifier.height(18.dp))
-                            Button(
-                                onClick = onAddDevice,
-                                shape = RoundedCornerShape(16.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = c.accent),
-                                modifier = Modifier.fillMaxWidth().height(50.dp)
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Pair Your First Device", fontWeight = FontWeight.SemiBold)
+                        }
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = c.accent)
+                    }
+                }
+            }
+
+            // My Saved Remotes (shown prominently whenever user has paired remotes)
+            if (remotes.isNotEmpty()) {
+                item(span = { GridItemSpan(2) }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "My Remotes",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = c.ink
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(rooms) { room ->
+                                val selected = room == selectedRoom
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (selected) c.ink else c.card,
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        1.dp,
+                                        if (selected) c.ink else c.border
+                                    ),
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { selectedRoom = room }
+                                ) {
+                                    Text(
+                                        text = room,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (selected) c.canvas else c.muted,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            } else {
+
                 items(filtered, key = { it.id }) { remote ->
                     RemoteGridCard(
                         remote = remote,
                         onOpen = { onOpenRemote(remote) },
                         onQuickPower = { onQuickPower(remote) }
+                    )
+                }
+            }
+
+            // ALL 12 HARDWARE IR CATEGORIES — RIGHT ON HOME SCREEN (NOTHING HIDDEN!)
+            item(span = { GridItemSpan(2) }) {
+                Column(modifier = Modifier.padding(top = if (remotes.isNotEmpty()) 6.dp else 2.dp)) {
+                    Text(
+                        text = "All IR Hardware Categories (Nothing Hidden)",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = c.ink
+                    )
+                    Text(
+                        text = "Tap any category — including DSLR Cameras & Security CCTV — to pair or auto-sweep",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = c.muted
+                    )
+                }
+            }
+
+            items(IrCategory.entries, key = { "cat_${it.id}" }) { cat ->
+                val brandCount = remember(cat) {
+                    if (cat == IrCategory.RAW) 0 else IrCatalog.brandsForCategory(cat).size
+                }
+                val profileCount = remember(cat) {
+                    if (cat == IrCategory.RAW) 0 else IrCatalog.codesetsForCategory(cat).size
+                }
+                ColorOsCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    padding = PaddingValues(15.dp),
+                    onClick = { onSelectCategoryDirectly(cat) }
+                ) {
+                    IconBadge(
+                        icon = categoryIcon(cat),
+                        tint = categoryAccentColor(cat),
+                        size = 42.dp,
+                        iconSize = 21.dp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = cat.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = c.ink,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = if (cat == IrCategory.RAW) {
+                            "Pronto Hex · Protocol Forge"
+                        } else {
+                            "$brandCount brands · $profileCount profiles"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = c.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -383,7 +404,7 @@ private fun RemoteGridCard(
                 )
             }
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(12.dp))
         Text(
             text = remote.name,
             style = MaterialTheme.typography.titleMedium,
@@ -391,7 +412,7 @@ private fun RemoteGridCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        Spacer(Modifier.height(3.dp))
+        Spacer(Modifier.height(2.dp))
         Text(
             text = "${remote.brand} · ${remote.room}",
             style = MaterialTheme.typography.bodyMedium,

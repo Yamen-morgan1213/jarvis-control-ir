@@ -503,6 +503,63 @@ object IrProtocols {
     }
 
     /**
+     * iRobot Roomba IR protocol (38 kHz, 8-bit command: 3000us mark / 1000us space for '1', 1000/3000 for '0').
+     */
+    fun roomba(command8: Int): IrSignal {
+        val list = ArrayList<Int>(56)
+        repeat(3) {
+            for (bit in 7 downTo 0) {
+                if (((command8 ushr bit) and 1) == 1) {
+                    list.add(3000); list.add(1000)
+                } else {
+                    list.add(1000); list.add(3000)
+                }
+            }
+            list.add(1000); list.add(18000)
+        }
+        return IrSignal(38000, list.toIntArray(), "ROOMBA")
+    }
+
+    /**
+     * Dynamic Protocol Synthesizer: lets Gemini MCP or Raw IR Lab forge ANY protocol frame on the fly
+     * for completely unlisted hardware (supports nec, necx, samsung32, sony12, sony15, sony20, rc5, rc6,
+     * panasonic, jvc, sharp15, lg28, dish, canon, nikon, pentax, apple, roomba).
+     */
+    fun synthesize(
+        protocol: String,
+        address: Int = 0,
+        subAddress: Int = 0,
+        command: Int = 0,
+        hexValue: Long? = null
+    ): Result<IrSignal> {
+        return when (protocol.trim().lowercase()) {
+            "nec" -> Result.success(if (hexValue != null) necMsb32(hexValue) else nec(address, command))
+            "necx", "nec_ext" -> Result.success(if (hexValue != null) necMsb32(hexValue, "NECx") else necExt(address, subAddress, command))
+            "samsung", "samsung32" -> Result.success(if (hexValue != null) samsungMsb32(hexValue) else samsung32(address, subAddress, command))
+            "sony", "sony12", "sirc12" -> Result.success(if (hexValue != null) sonyMsb(hexValue, 12) else sonySirc12(address, command))
+            "sony15", "sirc15" -> Result.success(if (hexValue != null) sonyMsb(hexValue, 15) else sonySirc15(address, command))
+            "sony20", "sirc20" -> Result.success(if (hexValue != null) sonyMsb(hexValue, 20) else sonySirc20(address, subAddress, command))
+            "rc5" -> Result.success(rc5(address, command))
+            "rc6" -> Result.success(rc6(address, command))
+            "panasonic", "kaseikyo" -> Result.success(panasonicKaseikyo(address, subAddress, command))
+            "jvc" -> Result.success(jvc(address, command))
+            "sharp", "sharp15" -> Result.success(sharp15(address, command))
+            "lg28" -> Result.success(lg28(hexValue ?: (((address and 0xFFFF).toLong() shl 12) or (command and 0xFFF).toLong())))
+            "dish" -> Result.success(dish16(command, address))
+            "canon", "canon_rc6" -> Result.success(canonRc(delay2s = command != 0))
+            "nikon", "nikon_mll3" -> Result.success(nikonMlL3())
+            "pentax" -> Result.success(pentaxShutter(delay3s = command != 0))
+            "apple", "apple_tv" -> Result.success(appleTv(command))
+            "roomba" -> Result.success(roomba(command))
+            else -> Result.failure(
+                IllegalArgumentException(
+                    "Unsupported protocol '$protocol'. Supported: nec, necx, samsung32, sony12, sony15, sony20, rc5, rc6, panasonic, jvc, sharp15, lg28, dish, canon, nikon, pentax, apple, roomba."
+                )
+            )
+        }
+    }
+
+    /**
      * Convenience helper verifying bit-reversal consistency for NEC standard vs MSB32.
      */
     internal fun necStandardToMsb32(address: Int, command: Int): Long {

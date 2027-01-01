@@ -222,7 +222,12 @@ class SweepOverlayManager(
 
         when (state.phase) {
             SweepPhase.RUNNING, SweepPhase.PAUSED -> {
-                titleView?.text = "JARVIS IR AUTO-SWEEP · ${state.category.displayName.uppercase()} (${state.currentIndex + 1}/${state.totalCodesets})"
+                val catHeader = if (state.isAllCategoriesMode) {
+                    "ALL IR · ${state.activeCategory.shortName.uppercase()}"
+                } else {
+                    state.category.displayName.uppercase()
+                }
+                titleView?.text = "JARVIS IR SWEEP · $catHeader (${state.currentIndex + 1}/${state.totalCodesets})"
                 brandView?.text = cs?.brand ?: "Scanning..."
                 subtitleView?.text = if (state.phase == SweepPhase.PAUSED) {
                     "Paused on ${cs?.variantLabel ?: ""} — tap IT REACTED! or Resume"
@@ -240,9 +245,9 @@ class SweepOverlayManager(
             }
 
             SweepPhase.VERIFYING -> {
-                titleView?.text = "VERIFY MATCH · ${cs?.brand ?: ""}"
+                titleView?.text = "VERIFY MATCH · ${state.activeCategory.shortName.uppercase()} · ${cs?.brand ?: ""}"
                 brandView?.text = "${cs?.brand ?: ""} Locked Candidate"
-                val testKey = state.category.verifyButtons.getOrNull(1) ?: state.category.sweepTestButton
+                val testKey = state.activeCategory.verifyButtons.getOrNull(1) ?: state.activeCategory.sweepTestButton
                 subtitleView?.text = "Tap 'Save & Unlock' now or test $testKey to confirm"
                 primaryBtn?.text = "SAVE & UNLOCK FULL REMOTE"
                 (primaryBtn?.background as? GradientDrawable)?.setColor(Color.parseColor("#1677FF"))

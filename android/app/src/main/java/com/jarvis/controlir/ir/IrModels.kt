@@ -12,21 +12,32 @@ enum class IrCategory(
 ) {
     TV("tv", "TV", "TV", "POWER", listOf("POWER", "VOL_UP", "MUTE")),
     AC("ac", "Air Conditioner", "AC", "POWER_ON", listOf("COOL_24", "POWER_OFF", "COOL_20")),
-    CAMERA("camera", "Camera Shutter", "Camera", "SHUTTER", listOf("SHUTTER", "SHUTTER_2S", "VIDEO_REC")),
+    CAMERA("camera", "DSLR & Mirrorless Cameras", "Camera", "SHUTTER", listOf("SHUTTER", "SHUTTER_2S", "VIDEO_REC")),
+    CCTV("cctv", "Security Cameras / CCTV / PTZ", "CCTV", "MENU", listOf("MENU", "POWER", "QUAD")),
+    RECEIVER("receiver", "Satellite Receiver", "Receiver", "POWER", listOf("POWER", "CH_UP", "MUTE")),
     FAN("fan", "Fan & Air Cooler", "Fan", "POWER", listOf("POWER", "SPEED", "SWING")),
     PROJECTOR("projector", "Projector", "Projector", "POWER", listOf("POWER", "MUTE", "SOURCE")),
-    RECEIVER("receiver", "Satellite Receiver", "Receiver", "POWER", listOf("POWER", "CH_UP", "MUTE")),
     AUDIO("audio", "Soundbar & Audio", "Audio", "POWER", listOf("POWER", "VOL_UP", "MUTE")),
-    LED("led", "RGB LED & Lamps", "LED", "ON", listOf("RED", "GREEN", "OFF")),
-    MEDIA("media", "DVD & Streaming", "Media", "POWER", listOf("POWER", "PLAY", "MENU")),
-    RAW("raw", "Raw IR Lab", "Raw Lab", "POWER", listOf("POWER"));
+    LED("led", "RGB LED & Smart Lamps", "LED", "ON", listOf("RED", "GREEN", "OFF")),
+    MEDIA("media", "DVD / TV Box / Console", "Media", "POWER", listOf("POWER", "PLAY", "MENU")),
+    APPLIANCE("appliance", "Smart Home / Vacuums / Car / Curtains", "Home+", "POWER", listOf("POWER", "MODE", "OK")),
+    RAW("raw", "Raw IR Lab & Protocol Forge", "Raw Lab", "POWER", listOf("POWER"));
 
     companion object {
         fun fromId(id: String?): IrCategory? {
             if (id.isNullOrBlank()) return null
             val norm = id.trim().lowercase()
-            return entries.firstOrNull {
-                it.id == norm || it.displayName.lowercase() == norm || it.shortName.lowercase() == norm
+            return when (norm) {
+                "cam", "cameras", "dslr", "mirrorless", "shutter" -> CAMERA
+                "dvr", "nvr", "ptz", "security", "security_camera", "surveillance" -> CCTV
+                "stb", "sat", "satellite", "set_top_box", "nilesat" -> RECEIVER
+                "soundbar", "speaker", "avr", "home_theater" -> AUDIO
+                "lamp", "light", "rgb", "led_strip" -> LED
+                "dvd", "bluray", "streaming", "tvbox", "console" -> MEDIA
+                "vacuum", "curtain", "purifier", "heater", "car", "hdmi", "smart_home", "appliances" -> APPLIANCE
+                else -> entries.firstOrNull {
+                    it.id == norm || it.displayName.lowercase() == norm || it.shortName.lowercase() == norm
+                }
             }
         }
     }
@@ -137,7 +148,7 @@ data class IrCodeset(
     val brand: String,
     val variantLabel: String,
     val protocolLabel: String,
-    val egyptPriority: Int = 100, // Lower = tested earlier in Egypt/MENA Auto Sweep
+    val egyptPriority: Int = 100,
     val hvacProtocol: HvacProtocol? = null,
     val buttonEncoders: Map<String, () -> IrSignal> = emptyMap()
 ) {
@@ -180,10 +191,15 @@ data class IrCodeset(
             return HvacEncoders.encode(hvacProtocol, nextState.clamped())
         }
         buttonEncoders[key]?.let { return it() }
-        // Friendly aliases so natural button names always work seamlessly
         val alias = BUTTON_ALIASES[key]
         if (alias != null) {
             buttonEncoders[alias]?.let { return it() }
+        }
+        // Fallback: if caller requests POWER on LED/Camera/CCTV, map gracefully to ON/SHUTTER/MENU
+        if (key == "POWER") {
+            buttonEncoders["ON"]?.let { return it() }
+            buttonEncoders["SHUTTER"]?.let { return it() }
+            buttonEncoders["MENU"]?.let { return it() }
         }
         return null
     }
@@ -207,6 +223,7 @@ data class IrCodeset(
             "ENTER" to "OK",
             "SELECT" to "OK",
             "RETURN" to "BACK",
+            "ESC" to "BACK",
             "GUIDE" to "EPG",
             "0" to "NUM_0",
             "1" to "NUM_1",
@@ -221,11 +238,16 @@ data class IrCodeset(
             "OSCILLATE" to "SWING",
             "TRIGGER" to "SHUTTER",
             "SNAP" to "SHUTTER",
+            "PHOTO" to "SHUTTER",
+            "SHOOT" to "SHUTTER",
             "RECORD" to "VIDEO_REC",
             "REC" to "VIDEO_REC",
             "BRIGHT+" to "BRIGHT_UP",
             "BRIGHT-" to "BRIGHT_DOWN",
-            "PLAY_PAUSE" to "PLAY"
+            "PLAY_PAUSE" to "PLAY",
+            "CLEAN" to "POWER",
+            "OPEN" to "UP",
+            "CLOSE" to "DOWN"
         )
     }
 }

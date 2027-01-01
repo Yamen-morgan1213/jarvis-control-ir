@@ -23,6 +23,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Input
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CameraAlt
@@ -30,10 +33,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Input
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -172,11 +172,11 @@ fun RemoteScreen(
                     onSendButton = onSendButton,
                     onAddRawButton = onOpenRawLabForRemote
                 )
-                IrCategory.FAN, IrCategory.AUDIO -> CompactGridRemoteContent(
+                IrCategory.FAN, IrCategory.AUDIO, IrCategory.APPLIANCE -> CompactGridRemoteContent(
                     remote = remote,
                     onSendButton = onSendButton
                 )
-                IrCategory.TV, IrCategory.RECEIVER, IrCategory.PROJECTOR, IrCategory.MEDIA ->
+                IrCategory.TV, IrCategory.RECEIVER, IrCategory.PROJECTOR, IrCategory.MEDIA, IrCategory.CCTV ->
                     FullMediaRemoteContent(
                         remote = remote,
                         onSendButton = onSendButton
@@ -229,6 +229,7 @@ private fun FullMediaRemoteContent(
             }
         }
         val thirdKey = when {
+            "QUAD" in allButtons -> "QUAD" to "Quad"
             "INPUT" in allButtons -> "INPUT" to "Input"
             "SOURCE" in allButtons -> "SOURCE" to "Source"
             "EPG" in allButtons -> "EPG" to "EPG"
@@ -239,7 +240,7 @@ private fun FullMediaRemoteContent(
             modifier = Modifier.weight(1f).height(58.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Input, contentDescription = thirdKey.second, tint = c.ink, modifier = Modifier.size(20.dp))
+                Icon(Icons.AutoMirrored.Rounded.Input, contentDescription = thirdKey.second, tint = c.ink, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(thirdKey.second, style = MaterialTheme.typography.labelLarge, color = c.ink)
             }
@@ -278,60 +279,61 @@ private fun FullMediaRemoteContent(
 
     when (tab) {
         0 -> {
-            // Vertical Vol / Center Nav / Vertical Ch Rockers with smooth hold-repeat!
+            // Vertical Vol/Zoom, Center Nav, and Vertical Ch/Focus Rockers with smooth hold-repeat!
+            val isCctv = remote.category == IrCategory.CCTV
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Volume Rocker
+                // Left Rocker: VOL (or ZOOM for CCTV/PTZ)
                 ColorOsCard(
                     modifier = Modifier.weight(1f),
                     padding = PaddingValues(8.dp),
                     shape = RoundedCornerShape(26.dp)
                 ) {
                     RepeatableIrSurface(
-                        onTrigger = { onSendButton("VOL_UP") },
+                        onTrigger = { onSendButton(if (isCctv) "ZOOM_IN" else "VOL_UP") },
                         repeatable = true,
                         modifier = Modifier.fillMaxWidth().height(64.dp),
                         containerColor = c.cardAlt,
                         borderColor = Color.Transparent,
                         shape = RoundedCornerShape(20.dp)
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Vol+", tint = c.ink)
+                        Icon(Icons.Rounded.Add, contentDescription = "Up", tint = c.ink)
                     }
                     Text(
-                        text = "VOL",
+                        text = if (isCctv) "ZOOM" else "VOL",
                         style = MaterialTheme.typography.labelSmall,
                         color = c.muted,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)
                     )
                     RepeatableIrSurface(
-                        onTrigger = { onSendButton("VOL_DOWN") },
+                        onTrigger = { onSendButton(if (isCctv) "ZOOM_OUT" else "VOL_DOWN") },
                         repeatable = true,
                         modifier = Modifier.fillMaxWidth().height(64.dp),
                         containerColor = c.cardAlt,
                         borderColor = Color.Transparent,
                         shape = RoundedCornerShape(20.dp)
                     ) {
-                        Icon(Icons.Rounded.Remove, contentDescription = "Vol-", tint = c.ink)
+                        Icon(Icons.Rounded.Remove, contentDescription = "Down", tint = c.ink)
                     }
                 }
 
-                // Center Quick Keys (Home, Menu, Back, Info)
+                // Center Quick Keys (Home, Menu, Info/Rec)
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     RepeatableIrSurface(
-                        onTrigger = { onSendButton(if ("HOME" in allButtons) "HOME" else "MENU") },
+                        onTrigger = { onSendButton(if (isCctv && "REC" in allButtons) "REC" else if ("HOME" in allButtons) "HOME" else "MENU") },
                         modifier = Modifier.fillMaxWidth().height(54.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Home, contentDescription = "Home", tint = c.ink, modifier = Modifier.size(19.dp))
+                            Icon(Icons.Rounded.Home, contentDescription = null, tint = c.ink, modifier = Modifier.size(19.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text("Home", style = MaterialTheme.typography.labelLarge, color = c.ink)
+                            Text(if (isCctv && "REC" in allButtons) "Rec" else "Home", style = MaterialTheme.typography.labelLarge, color = c.ink)
                         }
                     }
                     RepeatableIrSurface(
@@ -356,14 +358,22 @@ private fun FullMediaRemoteContent(
                     }
                 }
 
-                // Channel Rocker (or Freeze/Keystone for Projector)
+                // Right Rocker: CH (or Keystone for Projector, Focus for CCTV/PTZ)
                 ColorOsCard(
                     modifier = Modifier.weight(1f),
                     padding = PaddingValues(8.dp),
                     shape = RoundedCornerShape(26.dp)
                 ) {
-                    val topKey = if (remote.category == IrCategory.PROJECTOR) "KEYSTONE_UP" else "CH_UP"
-                    val botKey = if (remote.category == IrCategory.PROJECTOR) "KEYSTONE_DOWN" else "CH_DOWN"
+                    val topKey = when {
+                        remote.category == IrCategory.PROJECTOR -> "KEYSTONE_UP"
+                        isCctv -> "FOCUS_FAR"
+                        else -> "CH_UP"
+                    }
+                    val botKey = when {
+                        remote.category == IrCategory.PROJECTOR -> "KEYSTONE_DOWN"
+                        isCctv -> "FOCUS_NEAR"
+                        else -> "CH_DOWN"
+                    }
                     RepeatableIrSurface(
                         onTrigger = { onSendButton(topKey) },
                         repeatable = true,
@@ -375,7 +385,11 @@ private fun FullMediaRemoteContent(
                         Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = topKey, tint = c.ink)
                     }
                     Text(
-                        text = if (remote.category == IrCategory.PROJECTOR) "KEY" else "CH",
+                        text = when {
+                            remote.category == IrCategory.PROJECTOR -> "KEY"
+                            isCctv -> "FOCUS"
+                            else -> "CH"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = c.muted,
                         textAlign = TextAlign.Center,
@@ -427,7 +441,7 @@ private fun FullMediaRemoteContent(
                             borderColor = Color.Transparent,
                             shape = RoundedCornerShape(22.dp)
                         ) {
-                            Icon(Icons.Rounded.KeyboardArrowLeft, contentDescription = "Left", tint = c.ink, modifier = Modifier.size(28.dp))
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Left", tint = c.ink, modifier = Modifier.size(28.dp))
                         }
                         RepeatableIrSurface(
                             onTrigger = { onSendButton("OK") },
@@ -447,7 +461,7 @@ private fun FullMediaRemoteContent(
                             borderColor = Color.Transparent,
                             shape = RoundedCornerShape(22.dp)
                         ) {
-                            Icon(Icons.Rounded.KeyboardArrowRight, contentDescription = "Right", tint = c.ink, modifier = Modifier.size(28.dp))
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Right", tint = c.ink, modifier = Modifier.size(28.dp))
                         }
                     }
                     RepeatableIrSurface(

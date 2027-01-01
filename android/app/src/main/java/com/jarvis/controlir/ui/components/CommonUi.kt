@@ -24,8 +24,10 @@ import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.DevicesOther
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Router
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Tv
@@ -62,12 +64,14 @@ fun categoryIcon(category: IrCategory): ImageVector = when (category) {
     IrCategory.TV -> Icons.Rounded.Tv
     IrCategory.AC -> Icons.Rounded.AcUnit
     IrCategory.CAMERA -> Icons.Rounded.CameraAlt
+    IrCategory.CCTV -> Icons.Rounded.Security
     IrCategory.FAN -> Icons.Rounded.Air
     IrCategory.PROJECTOR -> Icons.Rounded.Videocam
     IrCategory.RECEIVER -> Icons.Rounded.Router
     IrCategory.AUDIO -> Icons.Rounded.Speaker
     IrCategory.LED -> Icons.Rounded.Lightbulb
     IrCategory.MEDIA -> Icons.Rounded.Album
+    IrCategory.APPLIANCE -> Icons.Rounded.DevicesOther
     IrCategory.RAW -> Icons.Rounded.Tune
 }
 
@@ -78,12 +82,14 @@ fun categoryAccentColor(category: IrCategory): Color {
         IrCategory.TV -> c.accent
         IrCategory.AC -> Color(0xFF0EA5E9)
         IrCategory.CAMERA -> Color(0xFF8B5CF6)
+        IrCategory.CCTV -> Color(0xFFEF4444)
         IrCategory.FAN -> Color(0xFF14B8A6)
         IrCategory.PROJECTOR -> Color(0xFFF97316)
         IrCategory.RECEIVER -> Color(0xFF2563EB)
         IrCategory.AUDIO -> Color(0xFFEC4899)
         IrCategory.LED -> Color(0xFFEAB308)
         IrCategory.MEDIA -> Color(0xFF6366F1)
+        IrCategory.APPLIANCE -> Color(0xFF059669)
         IrCategory.RAW -> c.success
     }
 }

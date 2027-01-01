@@ -120,4 +120,28 @@ describe("Jarvis Control IR Worker MCP", () => {
     expect(body.result.isError).toBe(true);
     expect(body.result.content[0].text).toContain("pronto_hex");
   });
+
+  it("exposes all 12 IR categories including DSLR cameras, CCTV/PTZ cameras, and Smart Home", async () => {
+    const res = await mcpPost({
+      jsonrpc: "2.0",
+      id: 6,
+      method: "tools/call",
+      params: { name: "ir_list_catalog", arguments: {} },
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      result: { content: Array<{ text: string }> };
+    };
+    const payload = JSON.parse(body.result.content[0].text) as {
+      categories: Array<{ category: string; brands: string[] }>;
+    };
+    const cats = payload.categories.map((c) => c.category);
+    expect(cats).toHaveLength(12);
+    expect(cats).toContain("camera");
+    expect(cats).toContain("cctv");
+    expect(cats).toContain("appliance");
+    const cctv = payload.categories.find((c) => c.category === "cctv");
+    expect(cctv?.brands).toContain("Hikvision");
+    expect(cctv?.brands).toContain("Dahua");
+  });
 });

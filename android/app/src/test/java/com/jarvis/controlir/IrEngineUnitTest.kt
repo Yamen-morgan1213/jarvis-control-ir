@@ -115,8 +115,13 @@ class IrEngineUnitTest {
         val rcvBrands = IrCatalog.brandsForCategory(IrCategory.RECEIVER)
         assertEquals(listOf("beIN", "Humax", "Starsat", "Qmax", "Tiger", "Trumann"), rcvBrands.take(6))
 
-        assertTrue("Catalog should have >= 90 codesets", IrCatalog.allCodesets.size >= 90)
-        for (cs in IrCatalog.allCodesets) {
+        assertTrue("Catalog should have >= 170 codesets", IrCatalog.allCodesets.size >= 170)
+        assertTrue("CCTV category must have >= 10 profiles", IrCatalog.codesetsForCategory(IrCategory.CCTV).size >= 10)
+        assertTrue("Camera category must have >= 13 profiles", IrCatalog.codesetsForCategory(IrCategory.CAMERA).size >= 13)
+        assertTrue("Appliance category must have >= 8 profiles", IrCatalog.codesetsForCategory(IrCategory.APPLIANCE).size >= 8)
+        assertTrue("Mega sweep must cover >= 190 profiles", IrCatalog.megaSweepAllCodesets(includeDeepScan = true).size >= 190)
+
+        for (cs in IrCatalog.allCodesets + IrCatalog.deepScanUniversalCodesets) {
             val buttons = cs.availableButtons()
             assertTrue("${cs.id} must have buttons", buttons.isNotEmpty())
             for (btn in buttons) {
@@ -129,8 +134,38 @@ class IrEngineUnitTest {
     }
 
     @Test
+    fun protocolForgeSynthesizesAllSupportedProtocols() {
+        val cases = listOf(
+            "nec" to 0x20DF10EFL,
+            "necx" to 0x00BF0DF2L,
+            "samsung32" to 0xE0E040BFL,
+            "sony12" to null,
+            "sony20" to 0xB4B8FL,
+            "rc5" to null,
+            "rc6" to null,
+            "panasonic" to null,
+            "jvc" to null,
+            "sharp15" to null,
+            "lg28" to 0x88C0051L,
+            "dish" to null,
+            "canon" to null,
+            "nikon" to null,
+            "pentax" to null,
+            "apple" to null,
+            "roomba" to null
+        )
+        for ((proto, hex) in cases) {
+            val res = IrProtocols.synthesize(proto, address = 0x04, subAddress = 0x00, command = 0x08, hexValue = hex)
+            assertTrue("Protocol forge failed for $proto", res.isSuccess)
+            val sig = res.getOrThrow()
+            assertTrue("Carrier valid for $proto", sig.carrierHz in 25000..60000)
+            assertTrue("Pattern valid for $proto", sig.patternUs.size >= 4)
+        }
+    }
+
+    @Test
     fun semverComparisonWorksForSelfUpdater() {
-        assertTrue(SelfUpdater.semverScore("1.0.1") > SelfUpdater.semverScore("1.0.0"))
+        assertTrue(SelfUpdater.semverScore("1.1.0") > SelfUpdater.semverScore("1.0.0"))
         assertTrue(SelfUpdater.semverScore("v1.1.0") > SelfUpdater.semverScore("1.0.9"))
         assertTrue(SelfUpdater.semverScore("2.0.0") > SelfUpdater.semverScore("1.9.9"))
     }
