@@ -266,6 +266,11 @@ private fun JarvisIrRoot(
                     onBack = { route = ScreenRoute.Home },
                     onSendButton = { btn -> fireRemoteButton(remote, btn) },
                     onSendAcState = { st -> fireRemoteAcState(remote, st) },
+                    onSwitchCodeset = { nextCs ->
+                        app.repository.updateCodeset(remote.id, nextCs)
+                        app.pulseHapticTick()
+                        onToast("Switched to ${nextCs.variantLabel}")
+                    },
                     onOpenRawLabForRemote = { route = ScreenRoute.RawLab(initialRemoteName = remote.name) },
                     onDeleteRemote = {
                         app.repository.deleteRemote(remote.id)

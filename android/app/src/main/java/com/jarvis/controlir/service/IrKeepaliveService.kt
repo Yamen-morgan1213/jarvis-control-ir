@@ -357,6 +357,7 @@ class IrKeepaliveService : Service() {
             "send_brand" -> executeSendBrand(payload)
             "sweep_start" -> executeSweepStart(payload)
             "sweep_status" -> Triple(true, app.sweepController.state.value.toJson(), null)
+            "sweep_control" -> executeSweepControl(payload)
             "sweep_stop" -> {
                 app.sweepController.stop()
                 Triple(true, JSONObject().apply {
@@ -378,7 +379,7 @@ class IrKeepaliveService : Service() {
             )
         }
         val remoteName = payload.optString("remote_name").trim()
-        val remote = app.repository.findByName(remoteName)
+        var remote = app.repository.findByName(remoteName)
             ?: return Triple(
                 false,
                 null,
@@ -387,12 +388,41 @@ class IrKeepaliveService : Service() {
                 }."
             )
 
+        // Optional live variant switching if the user tells Gemini "try the next code"
+        val switchVariant = payload.optString("switch_variant").takeIf { it.isNotBlank() && it != "null" }?.lowercase()
+        val explicitCodesetId = payload.optString("codeset_id").takeIf { it.isNotBlank() && it != "null" }
+        val variants = IrCatalog.variantsForSavedRemote(remote)
+        if (explicitCodesetId != null) {
+            val targetCs = IrCatalog.findCodesetById(explicitCodesetId)
+            if (targetCs != null) {
+                remote = app.repository.updateCodeset(remote.id, targetCs) ?: remote
+            }
+        } else if (switchVariant != null && variants.size > 1) {
+            val curIdx = variants.indexOfFirst { it.id.equals(remote.codesetId, ignoreCase = true) }.coerceAtLeast(0)
+            val nextIdx = when (switchVariant) {
+                "prev", "previous", "back" -> if (curIdx <= 0) variants.lastIndex else curIdx - 1
+                else -> (curIdx + 1) % variants.size
+            }
+            remote = app.repository.updateCodeset(remote.id, variants[nextIdx]) ?: remote
+        }
+
         val button = payload.optString("button").takeIf { it.isNotBlank() && it != "null" }
         val repeat = payload.optInt("repeat", 1).coerceIn(1, 20)
         val seqArr = payload.optJSONArray("sequence")
         val acJson = payload.optJSONObject("ac_state")
 
         val codeset = IrCatalog.findCodesetById(remote.codesetId)
+        val updatedVariants = IrCatalog.variantsForSavedRemote(remote)
+        val activeVariantIdx = updatedVariants.indexOfFirst { it.id.equals(remote.codesetId, ignoreCase = true) }.coerceAtLeast(0)
+
+        fun attachVariantMeta(obj: JSONObject) {
+            obj.put("codesetId", remote.codesetId)
+            if (codeset != null) obj.put("variantLabel", codeset.variantLabel)
+            if (updatedVariants.isNotEmpty()) {
+                obj.put("variantIndex", activeVariantIdx)
+                obj.put("totalVariants", updatedVariants.size)
+            }
+        }
 
         // Stateful AC command
         if (acJson != null) {
@@ -413,6 +443,7 @@ class IrKeepaliveService : Service() {
                 put("protocol", report.protocol)
                 put("carrierHz", report.carrierHz)
                 put("ac_state", nextAc.toJson())
+                attachVariantMeta(this)
             }, null)
         }
 
@@ -440,6 +471,7 @@ class IrKeepaliveService : Service() {
                         put("remote", remote.name)
                         put("brand", remote.brand)
                         put("sequence_executed", JSONArray(executed))
+                        attachVariantMeta(this)
                     }, null)
                 },
                 onFailure = { err -> Triple(false, null, err.message ?: "Sequence failed") }
@@ -466,6 +498,7 @@ class IrKeepaliveService : Service() {
             put("protocol", report.protocol)
             put("carrierHz", report.carrierHz)
             put("durationMs", report.durationMs)
+            attachVariantMeta(this)
         }, null)
     }
 
@@ -516,15 +549,17 @@ class IrKeepaliveService : Service() {
         val seqArr = payload.optJSONArray("sequence")
         val acJson = payload.optJSONObject("ac_state")
         val saveAs = payload.optString("save_as").takeIf { it.isNotBlank() && it != "null" }
+        val autoSave = payload.optBoolean("auto_save", false)
         val room = payload.optString("room").takeIf { it.isNotBlank() && it != "null" } ?: "Living Room"
 
         var savedRemote: SavedRemote? = null
         fun maybeSave(acState: AcState = AcState()) {
-            if (saveAs != null) {
+            val targetName = saveAs ?: if (autoSave) "${codeset.brand} ${category.shortName}" else null
+            if (targetName != null) {
                 savedRemote = app.repository.saveRemote(
                     SavedRemote(
                         id = "rem_${System.currentTimeMillis()}_${codeset.id}",
-                        name = saveAs,
+                        name = targetName,
                         room = room,
                         category = category,
                         brand = codeset.brand,
@@ -548,6 +583,7 @@ class IrKeepaliveService : Service() {
                 put("category", category.id)
                 put("brand", codeset.brand)
                 put("codesetId", codeset.id)
+                put("variantLabel", codeset.variantLabel)
                 put("codesetIndex", idx)
                 put("totalBrandCodesets", variants.size)
                 put("protocol", report.protocol)
@@ -575,6 +611,7 @@ class IrKeepaliveService : Service() {
                         put("category", category.id)
                         put("brand", codeset.brand)
                         put("codesetId", codeset.id)
+                        put("variantLabel", codeset.variantLabel)
                         put("codesetIndex", idx)
                         put("totalBrandCodesets", variants.size)
                         put("sequence_executed", JSONArray(executed))
@@ -601,6 +638,7 @@ class IrKeepaliveService : Service() {
             put("category", category.id)
             put("brand", codeset.brand)
             put("codesetId", codeset.id)
+            put("variantLabel", codeset.variantLabel)
             put("codesetIndex", idx)
             put("totalBrandCodesets", variants.size)
             put("button", btn.uppercase())
@@ -620,7 +658,7 @@ class IrKeepaliveService : Service() {
         }
         val remoteName = payload.optString("remote_name").takeIf { it.isNotBlank() && it != "null" }
         val room = payload.optString("room").takeIf { it.isNotBlank() && it != "null" } ?: "Living Room"
-        val paceMs = payload.optLong("pace_ms", 1100L).coerceIn(500L, 4000L)
+        val paceMs = payload.optLong("pace_ms", 1500L).coerceIn(700L, 4500L)
         val deepScan = payload.optBoolean("deep_scan", true)
 
         val started = app.sweepController.start(
@@ -649,12 +687,108 @@ class IrKeepaliveService : Service() {
                 Triple(true, JSONObject().apply {
                     put("started", true)
                     put("overlayActive", app.sweepOverlay.canShowOverlay())
-                    put("instructions", "Point Oppo Reno 16 at the $label and tap the giant 'IT REACTED!' button the instant it responds. Poll ir_sweep_status to get the locked brand and full control.")
+                    put("instructions", "Point Oppo Reno 16 at the $label. The sweep has video-style scrub/Prev/Next controls and 1-tap Auto-Save. If the user says it reacted a moment ago, call ir_sweep_control(action='prev') or check recentHistory in ir_sweep_status, verify with action='verify', and save immediately with action='lock_and_save'.")
                     put("sweepState", sweepState.toJson())
                 }, null)
             },
             onFailure = { err -> Triple(false, null, err.message ?: "Failed to start IR sweep") }
         )
+    }
+
+    private suspend fun executeSweepControl(payload: JSONObject): Triple<Boolean, JSONObject?, String?> {
+        val action = payload.optString("action").trim().lowercase()
+        val steps = payload.optInt("steps", 1).coerceIn(1, 15)
+        return when (action) {
+            "pause" -> {
+                app.sweepController.pause()
+                Triple(true, JSONObject().apply {
+                    put("action", "pause")
+                    put("sweepState", app.sweepController.state.value.toJson())
+                }, null)
+            }
+            "resume", "play" -> {
+                app.sweepController.resume()
+                Triple(true, JSONObject().apply {
+                    put("action", "resume")
+                    put("sweepState", app.sweepController.state.value.toJson())
+                }, null)
+            }
+            "prev", "back", "rewind" -> {
+                val st = app.sweepController.stepByAndFire(-steps)
+                Triple(true, JSONObject().apply {
+                    put("action", "prev")
+                    put("steps", steps)
+                    put("sweepState", st.toJson())
+                }, null)
+            }
+            "next", "forward" -> {
+                val st = app.sweepController.stepByAndFire(+steps)
+                Triple(true, JSONObject().apply {
+                    put("action", "next")
+                    put("steps", steps)
+                    put("sweepState", st.toJson())
+                }, null)
+            }
+            "jump", "seek" -> {
+                val idx = payload.optInt("index", 0)
+                val st = app.sweepController.seekToAndFire(idx)
+                Triple(true, JSONObject().apply {
+                    put("action", "jump")
+                    put("index", st.currentIndex)
+                    put("sweepState", st.toJson())
+                }, null)
+            }
+            "replay", "retry" -> {
+                val st = app.sweepController.replayCurrent()
+                Triple(true, JSONObject().apply {
+                    put("action", "replay")
+                    put("sweepState", st.toJson())
+                }, null)
+            }
+            "verify" -> {
+                val st = app.sweepController.state.value
+                val btn = payload.optString("button").takeIf { it.isNotBlank() && it != "null" }
+                    ?: st.activeCategory.verifyButtons.firstOrNull()
+                    ?: "POWER"
+                app.sweepController.pause()
+                val res = app.sweepController.fireVerifyButtonSync(btn)
+                res.fold(
+                    onSuccess = { rep ->
+                        Triple(true, JSONObject().apply {
+                            put("action", "verify")
+                            put("button", btn.uppercase())
+                            put("protocol", rep.protocol)
+                            put("carrierHz", rep.carrierHz)
+                            put("sweepState", app.sweepController.state.value.toJson())
+                        }, null)
+                    },
+                    onFailure = { err -> Triple(false, null, err.message ?: "Verify transmit failed") }
+                )
+            }
+            "lock_and_save", "save", "lock" -> {
+                val customName = payload.optString("remote_name").takeIf { it.isNotBlank() && it != "null" }
+                val customRoom = payload.optString("room").takeIf { it.isNotBlank() && it != "null" }
+                val saved = app.sweepController.lockAndSave(customName, customRoom)
+                    ?: return Triple(false, null, "No active sweep candidate to save. Start a sweep first with ir_sweep_start.")
+                app.pulseHapticTick(strong = true)
+                Triple(true, JSONObject().apply {
+                    put("action", "lock_and_save")
+                    put("saved", true)
+                    put("remote_name", saved.name)
+                    put("room", saved.room)
+                    put("category", saved.category.id)
+                    put("brand", saved.brand)
+                    put("codesetId", saved.codesetId)
+                    put("availableButtons", JSONArray(saved.availableButtons()))
+                    put("sweepState", app.sweepController.state.value.toJson())
+                }, null)
+            }
+            else -> Triple(
+                false,
+                null,
+                "Invalid sweep_control action '$action'. Use: pause, resume, prev, next, jump, replay, verify, lock_and_save."
+            )
+        }
     }
 
     private suspend fun executeSendRaw(payload: JSONObject): Triple<Boolean, JSONObject?, String?> {

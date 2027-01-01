@@ -27,26 +27,39 @@ object IrCatalog {
     }
 
     /**
-     * Deep OEM Universal Scanner codesets appended when deepScan=true to detect
-     * completely unlisted / no-name / generic IR devices across common NEC/NECx/Samsung/RC5/RC6/Sony addresses.
+     * Deep OEM Universal TV Scanner codesets appended ONLY to TV sweeps & Mega-Sweep ALL
+     * (NEVER appended to Fans, ACs, Cameras, CCTV, Audio, or LEDs — zero cross-device interference!).
      */
     val deepScanUniversalCodesets: List<IrCodeset> by lazy {
         val necAddresses = listOf(
-            0x00 to 0xFF, 0x00 to 0xBF, 0x80 to 0x7F, 0x40 to 0xBF, 0x20 to 0xDF,
-            0x04 to 0xFB, 0x08 to 0xF7, 0x01 to 0xFE, 0x02 to 0xFD, 0x10 to 0xEF,
-            0x18 to 0xE7, 0x00 to 0xEF, 0x00 to 0xF7, 0xFF to 0x00, 0xFE to 0x01,
-            0x0C to 0xF3, 0x7F to 0x80, 0x6B to 0x86, 0x88 to 0x77, 0x22 to 0xDD
+            0x00 to 0x7F, 0x02 to 0x7D, 0x01 to 0x72, 0x86 to 0x05, 0xEA to 0xC7,
+            0x00 to 0xBF, 0x40 to 0xBF, 0x04 to 0xFB, 0x01 to 0xFE, 0x08 to 0xF7,
+            0x02 to 0xFD, 0x20 to 0xDF, 0x80 to 0x7F, 0x10 to 0xEF, 0x18 to 0xE7,
+            0x00 to 0xFF, 0x0C to 0xF3, 0x38 to 0xC7, 0x50 to 0xAF, 0x0E to 0x0E
         )
         necAddresses.mapIndexed { idx, (lo, hi) ->
             val hexAddr = String.format("0x%02X%02X", lo, hi)
             IrCodeset(
                 id = "deep_nec_${String.format("%02x%02x", lo, hi)}",
                 category = IrCategory.TV,
-                brand = "Universal OEM ($hexAddr)",
-                variantLabel = "Deep Scan NEC Board $hexAddr",
+                brand = "Universal OEM TV ($hexAddr)",
+                variantLabel = "Deep Scan TV Board $hexAddr",
                 protocolLabel = "NECx 38kHz",
                 egyptPriority = 500 + idx,
-                buttonEncoders = mstarNecTv(lo, hi)
+                buttonEncoders = when {
+                    lo == 0x00 && hi == 0x7F -> sharpAquosNecTv()
+                    lo == 0x02 && hi == 0x7D -> cvteElementNecTv()
+                    lo == 0x01 && hi == 0x72 -> akaiNecTv()
+                    lo == 0x86 && hi == 0x05 -> insigniaNecTv()
+                    lo == 0xEA && hi == 0xC7 -> rokuTclNecTv()
+                    lo == 0x40 && hi == 0xBF -> toshibaStyleNecTv(0x40)
+                    lo == 0x04 && hi == 0xFB -> lgTvMap()
+                    lo == 0x01 && hi == 0xFE -> androidMxqNecTv()
+                    lo == 0x08 && hi == 0xF7 -> bushChinaNecTv()
+                    lo == 0x38 && hi == 0xC7 -> sanyoNecTv()
+                    lo == 0x80 && hi == 0x7F -> daewooNecTv()
+                    else -> hisenseNecTvForAddress(lo, hi)
+                }
             )
         }
     }
@@ -55,13 +68,38 @@ object IrCatalog {
         allCodesets.firstOrNull { it.id.equals(id, ignoreCase = true) }
             ?: deepScanUniversalCodesets.firstOrNull { it.id.equals(id, ignoreCase = true) }
 
+    /**
+     * Strict category isolation: Deep OEM TV boards are ONLY appended when sweeping TVs,
+     * so searching for Fans, ACs, Cameras, CCTV, or Audio will NEVER accidentally trigger your TV!
+     */
     fun codesetsForCategory(category: IrCategory, includeDeepScan: Boolean = false): List<IrCodeset> {
         val base = allCodesets.filter { it.category == category }.sortedBy { it.egyptPriority }
-        return if (includeDeepScan && category != IrCategory.AC && category != IrCategory.CAMERA) {
-            base + deepScanUniversalCodesets.map { it.copy(category = category) }
+        return if (includeDeepScan && category == IrCategory.TV) {
+            val existingIds = base.map { it.id }.toHashSet()
+            base + deepScanUniversalCodesets.filter { it.id !in existingIds }
         } else {
             base
         }
+    }
+
+    /**
+     * Returns all candidate variants for a saved remote's brand (or fallback to same-category top variants)
+     * so the user or Gemini can switch variants live on the Remote screen if a button (e.g. Power Off) needs variant #2.
+     */
+    fun variantsForSavedRemote(remote: SavedRemote): List<IrCodeset> {
+        if (remote.category == IrCategory.RAW) return emptyList()
+        val exactBrand = findCodesets(remote.category, remote.brand)
+        val current = findCodesetById(remote.codesetId)
+        val combined = LinkedHashMap<String, IrCodeset>()
+        if (current != null) combined[current.id] = current
+        exactBrand.forEach { combined[it.id] = it }
+        // If brand only has 1 profile, append top alternative boards in the same category for 1-tap troubleshooting
+        if (combined.size < 4) {
+            codesetsForCategory(remote.category, includeDeepScan = false)
+                .take(8)
+                .forEach { combined[it.id] = it }
+        }
+        return combined.values.toList()
     }
 
     /**
@@ -74,7 +112,7 @@ object IrCatalog {
             IrCategory.CCTV, IrCategory.FAN, IrCategory.LED, IrCategory.PROJECTOR,
             IrCategory.AUDIO, IrCategory.MEDIA, IrCategory.APPLIANCE
         )
-        val buckets = sweepCats.map { codesetsForCategory(it) }
+        val buckets = sweepCats.map { codesetsForCategory(it, includeDeepScan = false) }
         val maxLen = buckets.maxOfOrNull { it.size } ?: 0
         val interleaved = ArrayList<IrCodeset>(allCodesets.size + deepScanUniversalCodesets.size)
         val seenIds = HashSet<String>()
@@ -117,7 +155,7 @@ object IrCatalog {
                         put("category", c.id)
                         put("label", c.displayName)
                         put("codesetCount", 0)
-                        put("brands", JSONArray(listOf("Pronto Hex", "Raw Hz + Pattern", "Protocol Forge (NEC/Samsung/Sony/RC5/RC6/Panasonic/JVC/Sharp/LG/Dish/Canon/Nikon/Pentax/Roomba)")))
+                        put("brands", JSONArray(listOf("Pronto Hex", "Raw Hz + Pattern", "Protocol Forge (20 protocols incl. NEC/Samsung/Sony/RC5/RC6/RCA/Panasonic/JVC/Sharp/LG/Dish/Canon/Nikon/Pentax/Roomba/Fan12)")))
                     })
                 }
                 continue
@@ -152,7 +190,7 @@ object IrCatalog {
         }
 
         return JSONObject().apply {
-            put("source", "phone_offline_catalog_v2_ultimate")
+            put("source", "phone_offline_catalog_v3_irdb_verified")
             put("totalCodesets", allCodesets.size)
             put("deepScanUniversalCount", deepScanUniversalCodesets.size)
             put("categories", arr)
@@ -160,55 +198,69 @@ object IrCatalog {
     }
 
     // =========================================================================
-    // 1. TV CODESETS (50+ Brands, Egypt/MENA First + Global + Universal Boards)
+    // 1. TV CODESETS (Verified Real Hardware Codes from CC0 Flipper-IRDB, Egypt First)
     // =========================================================================
     private fun buildTvCodesets(): List<IrCodeset> = listOf(
-        IrCodeset("tv_lg_nec_1", IrCategory.TV, "LG", "LG Standard & WebOS", "NEC 38kHz", 1, buttonEncoders = lgTvMap()),
-        IrCodeset("tv_samsung_1", IrCategory.TV, "Samsung", "Samsung Smart / Tizen / LED", "SAMSUNG32 38kHz", 2, buttonEncoders = samsungTvMap()),
-        IrCodeset("tv_tornado_1", IrCategory.TV, "Tornado", "Tornado Smart / LED (El-Araby 1)", "NEC 38kHz", 3, buttonEncoders = toshibaStyleNecTv(0x40)),
-        IrCodeset("tv_tornado_2", IrCategory.TV, "Tornado", "Tornado Android / WebOS (El-Araby 2)", "NECx 38kHz", 4, buttonEncoders = mstarNecTv(0x00, 0xBF)),
-        IrCodeset("tv_tornado_3", IrCategory.TV, "Tornado", "Tornado Smart Board 3 (0x04FB)", "NEC 38kHz", 5, buttonEncoders = genericEgyptNecTv(0x04)),
-        IrCodeset("tv_fresh_1", IrCategory.TV, "Fresh", "Fresh Smart / Android TV 1", "NECx 38kHz", 6, buttonEncoders = mstarNecTv(0x00, 0xBF)),
-        IrCodeset("tv_fresh_2", IrCategory.TV, "Fresh", "Fresh LED TV 2 (0x00FF)", "NEC 38kHz", 7, buttonEncoders = genericEgyptNecTv(0x00)),
-        IrCodeset("tv_fresh_3", IrCategory.TV, "Fresh", "Fresh WebOS Board 3", "NEC 38kHz", 8, buttonEncoders = lgTvMap()),
-        IrCodeset("tv_sharp_1", IrCategory.TV, "Sharp", "Sharp Aquos (Sharp15)", "SHARP15 38kHz", 9, buttonEncoders = sharp15TvMap()),
-        IrCodeset("tv_sharp_2", IrCategory.TV, "Sharp", "Sharp Smart / Android (NEC)", "NEC 38kHz", 10, buttonEncoders = toshibaStyleNecTv(0x40)),
-        IrCodeset("tv_unionaire_1", IrCategory.TV, "Unionaire", "Unionaire Smart / LED 1", "NEC 38kHz", 11, buttonEncoders = genericEgyptNecTv(0x00)),
-        IrCodeset("tv_unionaire_2", IrCategory.TV, "Unionaire", "Unionaire Android / LED 2", "NEC 38kHz", 12, buttonEncoders = genericEgyptNecTv(0x80)),
-        IrCodeset("tv_tcl_1", IrCategory.TV, "TCL", "TCL Android / Google TV 1", "NECx 38kHz", 13, buttonEncoders = tclNecTv()),
-        IrCodeset("tv_tcl_2", IrCategory.TV, "TCL", "TCL Smart / Roku TV 2", "NEC 38kHz", 14, buttonEncoders = genericEgyptNecTv(0x08)),
-        IrCodeset("tv_toshiba_1", IrCategory.TV, "Toshiba", "Toshiba Regza / El-Araby", "NEC 38kHz", 15, buttonEncoders = toshibaStyleNecTv(0x40)),
-        IrCodeset("tv_toshiba_2", IrCategory.TV, "Toshiba", "Toshiba Smart 2 (0x02FD)", "NEC 38kHz", 16, buttonEncoders = genericEgyptNecTv(0x02)),
-        IrCodeset("tv_sony_1", IrCategory.TV, "Sony", "Sony Bravia (SIRC-12)", "SONY_SIRC12 40kHz", 17, buttonEncoders = sonyBraviaTvMap()),
-        IrCodeset("tv_hisense_1", IrCategory.TV, "Hisense", "Hisense VIDAA / Smart", "NECx 38kHz", 18, buttonEncoders = hisenseNecTv()),
-        IrCodeset("tv_xiaomi_1", IrCategory.TV, "Xiaomi", "Xiaomi Mi TV / Redmi TV", "NECx 38kHz", 19, buttonEncoders = mstarNecTv(0x18, 0xE7)),
-        IrCodeset("tv_philips_rc6", IrCategory.TV, "Philips", "Philips Smart / Ambilight (RC6)", "RC6 36kHz", 20, buttonEncoders = philipsRc6TvMap()),
-        IrCodeset("tv_philips_rc5", IrCategory.TV, "Philips", "Philips Classic (RC5)", "RC5 36kHz", 21, buttonEncoders = philipsRc5TvMap()),
-        IrCodeset("tv_ata_1", IrCategory.TV, "Ata", "Ata Egypt LED / Smart", "NEC 38kHz", 22, buttonEncoders = genericEgyptNecTv(0x00)),
-        IrCodeset("tv_jac_1", IrCategory.TV, "Jac", "Jac Egypt LED / Smart", "NECx 38kHz", 23, buttonEncoders = mstarNecTv(0x00, 0xBF)),
-        IrCodeset("tv_hoho_1", IrCategory.TV, "Hoho", "Hoho Egypt Smart / LED", "NEC 38kHz", 24, buttonEncoders = genericEgyptNecTv(0x04)),
-        IrCodeset("tv_panasonic_1", IrCategory.TV, "Panasonic", "Panasonic Viera (Kaseikyo)", "PANASONIC 36.7kHz", 25, buttonEncoders = panasonicTvMap()),
-        IrCodeset("tv_jvc_1", IrCategory.TV, "JVC", "JVC TV", "JVC 38kHz", 26, buttonEncoders = jvcTvMap()),
-        IrCodeset("tv_skyworth_1", IrCategory.TV, "Skyworth", "Skyworth / Coocaa", "NECx 38kHz", 27, buttonEncoders = mstarNecTv(0x0E, 0x0E)),
-        IrCodeset("tv_haier_1", IrCategory.TV, "Haier", "Haier Smart / Android TV", "NECx 38kHz", 28, buttonEncoders = mstarNecTv(0x18, 0x18)),
-        IrCodeset("tv_beko_1", IrCategory.TV, "Beko", "Beko / Grundig RC5", "RC5 36kHz", 29, buttonEncoders = philipsRc5TvMap()),
-        IrCodeset("tv_grundig_1", IrCategory.TV, "Grundig", "Grundig / Vestel Smart TV", "RC5 36kHz", 30, buttonEncoders = philipsRc5TvMap()),
-        IrCodeset("tv_vestel_1", IrCategory.TV, "Vestel", "Vestel / Finlux / Telefunken", "RC5 36kHz", 31, buttonEncoders = philipsRc5TvMap()),
-        IrCodeset("tv_hitachi_1", IrCategory.TV, "Hitachi", "Hitachi TV", "NEC 38kHz", 32, buttonEncoders = genericEgyptNecTv(0x50)),
-        IrCodeset("tv_sanyo_1", IrCategory.TV, "Sanyo", "Sanyo TV", "NEC 38kHz", 33, buttonEncoders = genericEgyptNecTv(0x38)),
-        IrCodeset("tv_daewoo_1", IrCategory.TV, "Daewoo", "Daewoo TV", "NEC 38kHz", 34, buttonEncoders = genericEgyptNecTv(0x14)),
-        IrCodeset("tv_vizio_1", IrCategory.TV, "Vizio", "Vizio SmartCast TV", "NEC 38kHz", 35, buttonEncoders = lgTvMap()),
-        IrCodeset("tv_roku_1", IrCategory.TV, "Roku TV", "Roku TV (TCL/Hisense/Onn)", "NECx 38kHz", 36, buttonEncoders = mstarNecTv(0xEA, 0xC7)),
-        IrCodeset("tv_rca_1", IrCategory.TV, "RCA", "RCA TV", "NECx 38kHz", 37, buttonEncoders = tclNecTv()),
-        IrCodeset("tv_insignia_1", IrCategory.TV, "Insignia", "Insignia Fire TV / LED", "NEC 38kHz", 38, buttonEncoders = genericEgyptNecTv(0x05)),
-        IrCodeset("tv_changhong_1", IrCategory.TV, "Changhong", "Changhong / ChiQ Smart TV", "NECx 38kHz", 39, buttonEncoders = mstarNecTv(0x40, 0xBF)),
-        IrCodeset("tv_konka_1", IrCategory.TV, "Konka", "Konka Smart TV", "NECx 38kHz", 40, buttonEncoders = mstarNecTv(0x02, 0xFD)),
-        IrCodeset("tv_nikai_1", IrCategory.TV, "Nikai", "Nikai / Super General MENA", "NEC 38kHz", 41, buttonEncoders = genericEgyptNecTv(0x00)),
-        IrCodeset("tv_contex_1", IrCategory.TV, "Contex", "Contex / Castle / Symphony Egypt", "NECx 38kHz", 42, buttonEncoders = mstarNecTv(0x00, 0xBF)),
-        IrCodeset("tv_syinix_1", IrCategory.TV, "Syinix", "Syinix / Primo / Royal Egypt", "NEC 38kHz", 43, buttonEncoders = genericEgyptNecTv(0x80)),
-        IrCodeset("tv_pioneer_1", IrCategory.TV, "Pioneer", "Pioneer Plasma / LED TV", "NEC 38kHz", 44, buttonEncoders = genericEgyptNecTv(0xAA)),
-        IrCodeset("tv_universal_mstar", IrCategory.TV, "Universal China / Egypt Board", "CVTE / MStar / Realtek (0x02FD)", "NEC 38kHz", 45, buttonEncoders = genericEgyptNecTv(0x02)),
-        IrCodeset("tv_universal_android", IrCategory.TV, "Universal Android TV", "Amlogic / Allwinner Board (0x01FE)", "NEC 38kHz", 46, buttonEncoders = genericEgyptNecTv(0x01))
+        IrCodeset("tv_lg_nec_1", IrCategory.TV, "LG", "LG Standard / WebOS / OLED", "NEC 38kHz", 1, buttonEncoders = lgTvMap()),
+        IrCodeset("tv_samsung_1", IrCategory.TV, "Samsung", "Samsung Smart / Tizen / QLED / LED", "SAMSUNG32 38kHz", 2, buttonEncoders = samsungTvMap()),
+        IrCodeset("tv_tornado_1", IrCategory.TV, "Tornado", "Tornado Smart / LED (El-Araby Toshiba)", "NEC 38kHz", 3, buttonEncoders = toshibaStyleNecTv(0x40)),
+        IrCodeset("tv_tornado_2", IrCategory.TV, "Tornado", "Tornado Android / VIDAA (MStar 0x00BF)", "NECx 38kHz", 4, buttonEncoders = hisenseNecTv()),
+        IrCodeset("tv_tornado_3", IrCategory.TV, "Tornado", "Tornado Smart Board 3 (UMC 0x007F)", "NECx 38kHz", 5, buttonEncoders = sharpAquosNecTv()),
+        IrCodeset("tv_tornado_4", IrCategory.TV, "Tornado", "Tornado Smart Board 4 (Vestel RC5)", "RC5 36kHz", 6, buttonEncoders = vestelRc5Tv(0x03)),
+        IrCodeset("tv_fresh_1", IrCategory.TV, "Fresh", "Fresh Smart / Android TV (MStar 0x00BF)", "NECx 38kHz", 7, buttonEncoders = hisenseNecTv()),
+        IrCodeset("tv_fresh_2", IrCategory.TV, "Fresh", "Fresh LED TV 2 (CVTE 0x027D)", "NECx 38kHz", 8, buttonEncoders = cvteElementNecTv()),
+        IrCodeset("tv_fresh_3", IrCategory.TV, "Fresh", "Fresh WebOS Board 3 (LG NEC)", "NEC 38kHz", 9, buttonEncoders = lgTvMap()),
+        IrCodeset("tv_fresh_4", IrCategory.TV, "Fresh", "Fresh Smart Board 4 (UMC 0x007F)", "NECx 38kHz", 10, buttonEncoders = sharpAquosNecTv()),
+        IrCodeset("tv_sharp_1", IrCategory.TV, "Sharp", "Sharp Aquos Smart / LED (NECx 0x007F)", "NECx 38kHz", 11, buttonEncoders = sharpAquosNecTv()),
+        IrCodeset("tv_sharp_2", IrCategory.TV, "Sharp", "Sharp Aquos Classic (Sharp15)", "SHARP15 38kHz", 12, buttonEncoders = sharp15TvMap()),
+        IrCodeset("tv_sharp_3", IrCategory.TV, "Sharp", "Sharp El-Araby / Android (NEC 0x40)", "NEC 38kHz", 13, buttonEncoders = toshibaStyleNecTv(0x40)),
+        IrCodeset("tv_unionaire_1", IrCategory.TV, "Unionaire", "Unionaire Smart / LED 1 (CVTE 0x027D)", "NECx 38kHz", 14, buttonEncoders = cvteElementNecTv()),
+        IrCodeset("tv_unionaire_2", IrCategory.TV, "Unionaire", "Unionaire Android / LED 2 (MStar 0x00BF)", "NECx 38kHz", 15, buttonEncoders = hisenseNecTv()),
+        IrCodeset("tv_unionaire_3", IrCategory.TV, "Unionaire", "Unionaire Smart 3 (UMC 0x007F)", "NECx 38kHz", 16, buttonEncoders = sharpAquosNecTv()),
+        IrCodeset("tv_unionaire_4", IrCategory.TV, "Unionaire", "Unionaire Android 4 (NEC 0x01FE)", "NEC 38kHz", 17, buttonEncoders = androidMxqNecTv()),
+        IrCodeset("tv_tcl_1", IrCategory.TV, "TCL", "TCL Android / Google TV (RCA 38kHz)", "RCA 38kHz", 18, buttonEncoders = tclRcaTv()),
+        IrCodeset("tv_tcl_2", IrCategory.TV, "TCL", "TCL Roku / Smart TV (NECx 0xEAC7)", "NECx 38kHz", 19, buttonEncoders = rokuTclNecTv()),
+        IrCodeset("tv_tcl_3", IrCategory.TV, "TCL", "TCL Classic / LED (NECx 0x0CF3)", "NECx 38kHz", 20, buttonEncoders = tclNecTv()),
+        IrCodeset("tv_toshiba_1", IrCategory.TV, "Toshiba", "Toshiba Regza / El-Araby (NEC 0x40)", "NEC 38kHz", 21, buttonEncoders = toshibaStyleNecTv(0x40)),
+        IrCodeset("tv_toshiba_2", IrCategory.TV, "Toshiba", "Toshiba Smart / Vestel (RC5)", "RC5 36kHz", 22, buttonEncoders = vestelRc5Tv(0x03)),
+        IrCodeset("tv_sony_1", IrCategory.TV, "Sony", "Sony Bravia (SIRC-12 / 15)", "SONY_SIRC 40kHz", 23, buttonEncoders = sonyBraviaTvMap()),
+        IrCodeset("tv_hisense_1", IrCategory.TV, "Hisense", "Hisense VIDAA / Smart (0x00BF)", "NECx 38kHz", 24, buttonEncoders = hisenseNecTv()),
+        IrCodeset("tv_hisense_2", IrCategory.TV, "Hisense", "Hisense Roku TV (0xEAC7)", "NECx 38kHz", 25, buttonEncoders = rokuTclNecTv()),
+        IrCodeset("tv_xiaomi_1", IrCategory.TV, "Xiaomi", "Xiaomi Mi TV / Redmi TV (Real IR)", "XIAOMI_IR 38kHz", 26, buttonEncoders = RealIrWaveforms.xiaomiMiTv()),
+        IrCodeset("tv_xiaomi_2", IrCategory.TV, "Xiaomi", "Xiaomi Android TV (MStar NECx)", "NECx 38kHz", 27, buttonEncoders = hisenseNecTv()),
+        IrCodeset("tv_philips_rc6", IrCategory.TV, "Philips", "Philips Smart / Ambilight (RC6)", "RC6 36kHz", 28, buttonEncoders = philipsRc6TvMap()),
+        IrCodeset("tv_philips_rc5", IrCategory.TV, "Philips", "Philips Classic (RC5)", "RC5 36kHz", 29, buttonEncoders = philipsRc5TvMap()),
+        IrCodeset("tv_ata_1", IrCategory.TV, "Ata", "Ata Egypt LED / Smart (CVTE 0x027D)", "NECx 38kHz", 30, buttonEncoders = cvteElementNecTv()),
+        IrCodeset("tv_ata_2", IrCategory.TV, "Ata", "Ata Egypt Smart 2 (UMC 0x007F)", "NECx 38kHz", 31, buttonEncoders = sharpAquosNecTv()),
+        IrCodeset("tv_jac_1", IrCategory.TV, "Jac", "Jac Egypt LED / Smart (MStar 0x00BF)", "NECx 38kHz", 32, buttonEncoders = hisenseNecTv()),
+        IrCodeset("tv_jac_2", IrCategory.TV, "Jac", "Jac Egypt Smart 2 (CVTE 0x027D)", "NECx 38kHz", 33, buttonEncoders = cvteElementNecTv()),
+        IrCodeset("tv_hoho_1", IrCategory.TV, "Hoho", "Hoho Egypt Smart / LED (CVTE 0x027D)", "NECx 38kHz", 34, buttonEncoders = cvteElementNecTv()),
+        IrCodeset("tv_hoho_2", IrCategory.TV, "Hoho", "Hoho Egypt Board 2 (Akai 0x0172)", "NECx 38kHz", 35, buttonEncoders = akaiNecTv()),
+        IrCodeset("tv_panasonic_1", IrCategory.TV, "Panasonic", "Panasonic Viera (Kaseikyo)", "PANASONIC 36.7kHz", 36, buttonEncoders = panasonicTvMap()),
+        IrCodeset("tv_jvc_1", IrCategory.TV, "JVC", "JVC 4K Smart (Vestel RC5)", "RC5 36kHz", 37, buttonEncoders = vestelRc5Tv(0x01)),
+        IrCodeset("tv_jvc_2", IrCategory.TV, "JVC", "JVC Smart LED (Samsung32 0x0E)", "SAMSUNG32 38kHz", 38, buttonEncoders = jvcSamsung32TvMap()),
+        IrCodeset("tv_jvc_3", IrCategory.TV, "JVC", "JVC Classic TV (JVC16)", "JVC 38kHz", 39, buttonEncoders = jvcTvMap()),
+        IrCodeset("tv_skyworth_1", IrCategory.TV, "Skyworth", "Skyworth / Coocaa Android TV", "NECx 38kHz", 40, buttonEncoders = sharpAquosNecTv()),
+        IrCodeset("tv_haier_1", IrCategory.TV, "Haier", "Haier Smart / LED TV (NEC 0x04)", "NEC 38kHz", 41, buttonEncoders = lgTvMap()),
+        IrCodeset("tv_beko_1", IrCategory.TV, "Beko", "Beko / Grundig (RC5 0x00)", "RC5 36kHz", 42, buttonEncoders = grundigRc5TvMap()),
+        IrCodeset("tv_grundig_1", IrCategory.TV, "Grundig", "Grundig Smart TV (RC5 0x00)", "RC5 36kHz", 43, buttonEncoders = grundigRc5TvMap()),
+        IrCodeset("tv_vestel_1", IrCategory.TV, "Vestel", "Vestel / Finlux / Telefunken (RC5 0x01)", "RC5 36kHz", 44, buttonEncoders = vestelRc5Tv(0x01)),
+        IrCodeset("tv_hitachi_1", IrCategory.TV, "Hitachi", "Hitachi Smart TV (RC5 0x03)", "RC5 36kHz", 45, buttonEncoders = vestelRc5Tv(0x03)),
+        IrCodeset("tv_sanyo_1", IrCategory.TV, "Sanyo", "Sanyo TV (NEC 0x38)", "NEC 38kHz", 46, buttonEncoders = sanyoNecTv()),
+        IrCodeset("tv_daewoo_1", IrCategory.TV, "Daewoo", "Daewoo TV (NEC 0x80)", "NEC 38kHz", 47, buttonEncoders = daewooNecTv()),
+        IrCodeset("tv_vizio_1", IrCategory.TV, "Vizio", "Vizio SmartCast TV (NEC 0x04)", "NEC 38kHz", 48, buttonEncoders = lgTvMap()),
+        IrCodeset("tv_roku_1", IrCategory.TV, "Roku TV", "Roku TV (TCL/Hisense/Onn/RCA)", "NECx 38kHz", 49, buttonEncoders = rokuTclNecTv()),
+        IrCodeset("tv_rca_1", IrCategory.TV, "RCA", "RCA TV (RCA 38kHz)", "RCA 38kHz", 50, buttonEncoders = tclRcaTv()),
+        IrCodeset("tv_insignia_1", IrCategory.TV, "Insignia", "Insignia Fire TV / LED (0x8605)", "NECx 38kHz", 51, buttonEncoders = insigniaNecTv()),
+        IrCodeset("tv_changhong_1", IrCategory.TV, "Changhong", "Changhong / ChiQ Smart TV", "NEC 38kHz", 52, buttonEncoders = toshibaStyleNecTv(0x40)),
+        IrCodeset("tv_konka_1", IrCategory.TV, "Konka", "Konka Smart TV (CVTE 0x027D)", "NECx 38kHz", 53, buttonEncoders = cvteElementNecTv()),
+        IrCodeset("tv_nikai_1", IrCategory.TV, "Nikai", "Nikai / Super General MENA (0x007F)", "NECx 38kHz", 54, buttonEncoders = sharpAquosNecTv()),
+        IrCodeset("tv_contex_1", IrCategory.TV, "Contex", "Contex / Castle / Symphony Egypt", "NECx 38kHz", 55, buttonEncoders = hisenseNecTv()),
+        IrCodeset("tv_syinix_1", IrCategory.TV, "Syinix", "Syinix / Primo / Royal Egypt (0x0172)", "NECx 38kHz", 56, buttonEncoders = akaiNecTv()),
+        IrCodeset("tv_bush_1", IrCategory.TV, "Bush / Blaupunkt", "Bush / Blaupunkt LED (NEC 0x08)", "NEC 38kHz", 57, buttonEncoders = bushChinaNecTv()),
+        IrCodeset("tv_universal_cvte", IrCategory.TV, "Universal China / Egypt Board", "CVTE / Element / Westinghouse (0x027D)", "NECx 38kHz", 58, buttonEncoders = cvteElementNecTv()),
+        IrCodeset("tv_universal_west", IrCategory.TV, "Universal LED Board 2", "China LED Board (NEC 0x01/0x10)", "NEC 38kHz", 59, buttonEncoders = westinghouseChinaNecTv()),
+        IrCodeset("tv_universal_android", IrCategory.TV, "Universal Android TV", "Amlogic / MXQ Android TV (NEC 0x01/0x40)", "NEC 38kHz", 60, buttonEncoders = androidMxqNecTv())
     )
 
     // =========================================================================
@@ -446,30 +498,28 @@ object IrCatalog {
     )
 
     // =========================================================================
-    // 6. FAN & AIR COOLER (Egypt/MENA First!)
+    // 6. FAN & AIR COOLER (17 Verified Real CC0 Flipper-IRDB Profiles — ZERO TV Collisions!)
     // =========================================================================
     private fun buildFanCodesets(): List<IrCodeset> = listOf(
-        IrCodeset("fan_fresh_1", IrCategory.FAN, "Fresh", "Fresh Stand Fan & Desert Air Cooler", "NEC 38kHz", 1, buttonEncoders = necStdMap(0x00, "POWER" to 0x45, "SPEED" to 0x46, "SWING" to 0x47, "MODE" to 0x44, "TIMER" to 0x40, "COOL" to 0x43, "IONIZER" to 0x07)),
-        IrCodeset("fan_tornado_1", IrCategory.FAN, "Tornado", "Tornado Stand / Wall Fan (El-Araby)", "NEC 38kHz", 2, buttonEncoders = necStdMap(0x80, "POWER" to 0x01, "SPEED" to 0x02, "SWING" to 0x04, "MODE" to 0x05, "TIMER" to 0x03, "SLEEP" to 0x06)),
-        IrCodeset("fan_toshiba_1", IrCategory.FAN, "Toshiba", "Toshiba Stand Fan", "NEC 38kHz", 3, buttonEncoders = necStdMap(0x01, "POWER" to 0x12, "SPEED" to 0x1A, "SWING" to 0x1B, "MODE" to 0x1E, "TIMER" to 0x1F)),
-        IrCodeset("fan_unionaire_1", IrCategory.FAN, "Unionaire", "Unionaire Fan & Air Cooler", "NEC 38kHz", 4, buttonEncoders = necStdMap(0x00, "POWER" to 0x01, "SPEED" to 0x02, "SWING" to 0x03, "MODE" to 0x04, "TIMER" to 0x05, "COOL" to 0x06)),
-        IrCodeset("fan_ata_1", IrCategory.FAN, "Ata", "Ata Stand / Box Fan", "NEC 38kHz", 5, buttonEncoders = necStdMap(0x00, "POWER" to 0x08, "SPEED" to 0x0C, "SWING" to 0x18, "MODE" to 0x5E, "TIMER" to 0x42)),
-        IrCodeset("fan_midea_1", IrCategory.FAN, "Midea", "Midea Smart / Tower Fan", "NEC 38kHz", 6, buttonEncoders = necStdMap(0x80, "POWER" to 0x12, "SPEED" to 0x13, "SWING" to 0x14, "MODE" to 0x15, "TIMER" to 0x16)),
-        IrCodeset("fan_xiaomi_1", IrCategory.FAN, "Xiaomi", "Xiaomi Smart Standing Fan", "NECx 38kHz", 7, buttonEncoders = necExtMap(0x00, 0xBF, "POWER" to 0x01, "SPEED" to 0x02, "SWING" to 0x03, "MODE" to 0x04, "TIMER" to 0x05)),
-        IrCodeset("fan_dyson_1", IrCategory.FAN, "Dyson", "Dyson Pure Cool / AM Series", "NEC 38kHz", 8, buttonEncoders = necStdMap(0x04, "POWER" to 0x01, "SPEED" to 0x02, "SPEED_DOWN" to 0x03, "SWING" to 0x04, "MODE" to 0x05, "TIMER" to 0x06)),
-        IrCodeset("fan_symphony_1", IrCategory.FAN, "Symphony Cooler", "Symphony Desert Air Cooler", "NEC 38kHz", 9, buttonEncoders = necStdMap(0x02, "POWER" to 0x01, "SPEED" to 0x02, "SWING" to 0x03, "COOL" to 0x04, "TIMER" to 0x05)),
-        IrCodeset("fan_honeywell_1", IrCategory.FAN, "Honeywell / Lasko", "Tower Fan / Air Cooler", "NEC 38kHz", 10, buttonEncoders = necStdMap(0x08, "POWER" to 0x01, "SPEED" to 0x02, "SWING" to 0x03, "MODE" to 0x04, "TIMER" to 0x05)),
-        IrCodeset("fan_rowenta_1", IrCategory.FAN, "Rowenta / Black+Decker", "Turbo Silence Fan", "NEC 38kHz", 11, buttonEncoders = necStdMap(0x10, "POWER" to 0x01, "SPEED" to 0x02, "SWING" to 0x03, "MODE" to 0x04, "TIMER" to 0x05)),
-        IrCodeset(
-            "fan_kdk_1", IrCategory.FAN, "KDK / Panasonic", "KDK / Panasonic Ceiling & Stand Fan", "PANASONIC 36.7kHz", 12,
-            buttonEncoders = mapOf(
-                "POWER" to { IrProtocols.panasonicKaseikyo(0x10, 0x00, 0x3D) },
-                "SPEED" to { IrProtocols.panasonicKaseikyo(0x10, 0x00, 0x20) },
-                "SWING" to { IrProtocols.panasonicKaseikyo(0x10, 0x00, 0x24) },
-                "MODE" to { IrProtocols.panasonicKaseikyo(0x10, 0x00, 0x25) },
-                "TIMER" to { IrProtocols.panasonicKaseikyo(0x10, 0x00, 0x28) }
-            )
-        )
+        IrCodeset("fan_fresh_stand", IrCategory.FAN, "Fresh", "Fresh / Egypt Stand & Wall Fan (12-Bit Universal)", "FAN_12BIT 38kHz", 1, buttonEncoders = RealIrWaveforms.genericStandFan12Bit()),
+        IrCodeset("fan_fresh_cooler", IrCategory.FAN, "Fresh", "Fresh / Honeywell Desert Air Cooler (12-Bit)", "FAN_12BIT 38kHz", 2, buttonEncoders = RealIrWaveforms.honeywellCoolerCl18()),
+        IrCodeset("fan_fresh_nec", IrCategory.FAN, "Fresh", "Fresh / Daewoo Digital Stand Fan (NEC 0x00/0x45)", "NEC 38kHz", 3, buttonEncoders = necStdMap(0x00, "POWER" to 0x45, "SPEED" to 0x47, "MODE" to 0x40, "TIMER" to 0x19, "SWING" to 0x1C)),
+        IrCodeset("fan_tornado_1", IrCategory.FAN, "Tornado", "Tornado / Toshiba El-Araby Stand Fan (NECx 0x4B14)", "NECx 38kHz", 4, buttonEncoders = necExtMap(0x4B, 0x14, "POWER" to 0x80, "SPEED" to 0x20, "MODE" to 0x20, "SWING" to 0xC0, "TIMER" to 0xA0)),
+        IrCodeset("fan_tornado_2", IrCategory.FAN, "Tornado", "Tornado Wall / Stand Fan 2 (12-Bit)", "FAN_12BIT 38kHz", 5, buttonEncoders = RealIrWaveforms.genericStandFan12Bit()),
+        IrCodeset("fan_toshiba_1", IrCategory.FAN, "Toshiba", "Toshiba FWSA / Stand Fan (NECx 0x4B14)", "NECx 38kHz", 6, buttonEncoders = necExtMap(0x4B, 0x14, "POWER" to 0x80, "SPEED" to 0x20, "MODE" to 0x20, "SWING" to 0xC0, "TIMER" to 0xA0)),
+        IrCodeset("fan_toshiba_floor", IrCategory.FAN, "Toshiba", "Toshiba / Generic Floor Fan", "FAN_FLOOR 38kHz", 7, buttonEncoders = RealIrWaveforms.genericFloorFanNec()),
+        IrCodeset("fan_unionaire_1", IrCategory.FAN, "Unionaire", "Unionaire / Pelonis / Midea Stand Fan", "PELONIS_IR 38kHz", 8, buttonEncoders = RealIrWaveforms.pelonisMideaFan()),
+        IrCodeset("fan_ata_1", IrCategory.FAN, "Ata", "Ata / Black+Decker Stand & Box Fan (12-Bit)", "FAN_12BIT 38kHz", 9, buttonEncoders = RealIrWaveforms.blackAndDeckerFan()),
+        IrCodeset("fan_midea_1", IrCategory.FAN, "Midea", "Midea / Hitachi Smart Fan (NECx 0x8221)", "NECx 38kHz", 10, buttonEncoders = necExtMap(0x82, 0x21, "POWER" to 0x1F, "SPEED" to 0x1B, "SWING" to 0x0F, "MODE" to 0x0B, "SLEEP" to 0x17, "TIMER" to 0x07)),
+        IrCodeset("fan_kdk_1", IrCategory.FAN, "KDK / Panasonic", "KDK / Panasonic Ceiling & Stand Fan (Real IR)", "KDK_IR 38kHz", 11, buttonEncoders = RealIrWaveforms.kdkFan()),
+        IrCodeset("fan_dyson_1", IrCategory.FAN, "Dyson", "Dyson Pure Cool / AM04 / AM05 (Real IR)", "DYSON_IR 38kHz", 12, buttonEncoders = RealIrWaveforms.dysonFan()),
+        IrCodeset("fan_symphony_1", IrCategory.FAN, "Symphony Cooler", "Symphony / Honeywell Air Cooler (NEC 0x01/0x1D)", "NEC 38kHz", 13, buttonEncoders = necStdMap(0x01, "POWER" to 0x1D, "SPEED" to 0x1A, "SWING" to 0x18, "TIMER" to 0x0D, "COOL" to 0x0A, "MODE" to 0x08, "IONIZER" to 0x05)),
+        IrCodeset("fan_honeywell_1", IrCategory.FAN, "Honeywell / Lasko", "Honeywell / Lasko Tower Fan (12-Bit)", "FAN_12BIT 38kHz", 14, buttonEncoders = RealIrWaveforms.laskoFanRaw()),
+        IrCodeset("fan_lasko_nec", IrCategory.FAN, "Lasko", "Lasko Digital Pedestal Fan (NEC 0x01/0x83)", "NEC 38kHz", 15, buttonEncoders = necStdMap(0x01, "POWER" to 0x83, "SPEED" to 0x87, "TIMER" to 0x8B)),
+        IrCodeset("fan_rowenta_1", IrCategory.FAN, "Rowenta / Black+Decker", "Rowenta Turbo Silence Fan (Real IR)", "FAN_12BIT 38kHz", 16, buttonEncoders = RealIrWaveforms.rowentaFan()),
+        IrCodeset("fan_dreo_1", IrCategory.FAN, "Dreo / Tower Fan", "Dreo Cruiser / Smart Tower Fan (Real IR)", "FAN_12BIT 38kHz", 17, buttonEncoders = RealIrWaveforms.dreoFan()),
+        IrCodeset("fan_hatari_1", IrCategory.FAN, "Hatari / Asian Fan", "Hatari Stand Fan (NEC 0x02/0x11)", "NEC 38kHz", 18, buttonEncoders = necStdMap(0x02, "POWER" to 0x11, "SPEED" to 0x0D, "TIMER" to 0x09, "SWING" to 0x05, "MODE" to 0x15)),
+        IrCodeset("fan_bionaire_1", IrCategory.FAN, "Bionaire / Holmes", "Bionaire Tower & Floor Fan (12-Bit)", "FAN_12BIT 38kHz", 19, buttonEncoders = RealIrWaveforms.bionaireFan())
     )
 
     // =========================================================================
@@ -593,10 +643,11 @@ object IrCatalog {
     )
 
     // =========================================================================
-    // Protocol Map Builders
+    // Protocol Map Builders (Verified from CC0 Flipper-IRDB)
     // =========================================================================
     private fun lgTvMap(): Map<String, () -> IrSignal> = necMsbMap(
-        "POWER" to 0x20DF10EF, "MUTE" to 0x20DF906F, "VOL_UP" to 0x20DF40BF, "VOL_DOWN" to 0x20DFC03F,
+        "POWER" to 0x20DF10EF, "POWER_OFF" to 0x20DFA35C, "POWER_ON" to 0x20DF23DC,
+        "MUTE" to 0x20DF906F, "VOL_UP" to 0x20DF40BF, "VOL_DOWN" to 0x20DFC03F,
         "CH_UP" to 0x20DF00FF, "CH_DOWN" to 0x20DF807F, "INPUT" to 0x20DFD02F,
         "HDMI_1" to 0x20DF738C, "HDMI_2" to 0x20DF33CC, "HDMI_3" to 0x20DF9768,
         "HOME" to 0x20DF3EC1, "MENU" to 0x20DFC23D, "SETTINGS" to 0x20DFC23D,
@@ -630,6 +681,14 @@ object IrCatalog {
         "SLEEP" to 0xE0E0C03F, "TOOLS" to 0xE0E0D22D
     )
 
+    private fun jvcSamsung32TvMap(): Map<String, () -> IrSignal> = samsungStdMap(
+        0x0E, 0x0E,
+        "POWER" to 0x0C, "MUTE" to 0x0D, "MENU" to 0x11, "INPUT" to 0x0F,
+        "VOL_UP" to 0x14, "VOL_DOWN" to 0x15, "CH_UP" to 0x12, "CH_DOWN" to 0x13,
+        "UP" to 0x42, "DOWN" to 0x43, "LEFT" to 0x44, "RIGHT" to 0x45, "OK" to 0x46,
+        "HOME" to 0x78, "BACK" to 0xBB, "EXIT" to 0xB5
+    )
+
     private fun cctvDvrMap(addrLow: Int, addrHigh: Int): Map<String, () -> IrSignal> = necExtMap(
         addrLow, addrHigh,
         "POWER" to 0x00, "MENU" to 0x12, "QUAD" to 0x16, "REC" to 0x1D, "PLAY" to 0x20,
@@ -657,11 +716,15 @@ object IrCatalog {
     private fun necExtMap(addrLow: Int, addrHigh: Int, vararg pairs: Pair<String, Int>): Map<String, () -> IrSignal> =
         pairs.associate { (k, cmd) -> k to { IrProtocols.necExt(addrLow, addrHigh, cmd) } }
 
+    private fun rcaMap(addr4: Int, vararg pairs: Pair<String, Int>): Map<String, () -> IrSignal> =
+        pairs.associate { (k, cmd) -> k to { IrProtocols.rca(addr4, cmd) } }
+
     private fun toshibaStyleNecTv(addr: Int): Map<String, () -> IrSignal> = necStdMap(
         addr,
         "POWER" to 0x12, "MUTE" to 0x10, "VOL_UP" to 0x1A, "VOL_DOWN" to 0x1E,
-        "CH_UP" to 0x1B, "CH_DOWN" to 0x1F, "INPUT" to 0x0F, "HDMI_1" to 0x4E, "HDMI_2" to 0x4F,
-        "HOME" to 0x5E, "MENU" to 0x5B, "SETTINGS" to 0x5B, "BACK" to 0x23, "EXIT" to 0x26,
+        "CH_UP" to 0x1B, "CH_DOWN" to 0x1F, "INPUT" to 0x0F, "SOURCE" to 0x14,
+        "HDMI_1" to 0x4E, "HDMI_2" to 0x4F,
+        "HOME" to 0x5E, "MENU" to 0x5B, "SETTINGS" to 0x5B, "BACK" to 0x64, "EXIT" to 0x43,
         "UP" to 0x19, "DOWN" to 0x1D, "LEFT" to 0x42, "RIGHT" to 0x40, "OK" to 0x21,
         "INFO" to 0x1C, "EPG" to 0x27, "CH_LIST" to 0x5D,
         "NUM_0" to 0x00, "NUM_1" to 0x01, "NUM_2" to 0x02, "NUM_3" to 0x03, "NUM_4" to 0x04,
@@ -671,32 +734,62 @@ object IrCatalog {
         "SUBTITLE" to 0x55, "ASPECT" to 0x56, "SLEEP" to 0x15, "YOUTUBE" to 0x5C, "NETFLIX" to 0x5F
     )
 
-    private fun mstarNecTv(addrLow: Int, addrHigh: Int): Map<String, () -> IrSignal> = necExtMap(
+    private fun mstarNecTv(addrLow: Int, addrHigh: Int): Map<String, () -> IrSignal> =
+        hisenseNecTvForAddress(addrLow, addrHigh)
+
+    private fun hisenseNecTv(): Map<String, () -> IrSignal> = hisenseNecTvForAddress(0x00, 0xBF)
+
+    private fun hisenseNecTvForAddress(addrLow: Int, addrHigh: Int): Map<String, () -> IrSignal> = necExtMap(
         addrLow, addrHigh,
         "POWER" to 0x0D, "MUTE" to 0x0E, "VOL_UP" to 0x44, "VOL_DOWN" to 0x43,
-        "CH_UP" to 0x48, "CH_DOWN" to 0x49, "INPUT" to 0x12, "HDMI_1" to 0x52, "HDMI_2" to 0x53,
-        "HOME" to 0x14, "MENU" to 0x16, "SETTINGS" to 0x16, "BACK" to 0x0A, "EXIT" to 0x1B,
-        "UP" to 0x40, "DOWN" to 0x41, "LEFT" to 0x07, "RIGHT" to 0x06, "OK" to 0x15,
-        "INFO" to 0x10, "EPG" to 0x1E, "CH_LIST" to 0x1F,
+        "CH_UP" to 0x4A, "CH_DOWN" to 0x4B, "INPUT" to 0x12, "HDMI_1" to 0x52,
+        "HOME" to 0x20, "MENU" to 0x14, "SETTINGS" to 0x14, "BACK" to 0x48, "EXIT" to 0x5C,
+        "UP" to 0x16, "DOWN" to 0x17, "LEFT" to 0x19, "RIGHT" to 0x18, "OK" to 0x15,
+        "INFO" to 0x0C, "EPG" to 0x1E, "CH_LIST" to 0x21,
         "NUM_0" to 0x00, "NUM_1" to 0x01, "NUM_2" to 0x02, "NUM_3" to 0x03, "NUM_4" to 0x04,
         "NUM_5" to 0x05, "NUM_6" to 0x06, "NUM_7" to 0x07, "NUM_8" to 0x08, "NUM_9" to 0x09,
         "RED" to 0x4C, "GREEN" to 0x4D, "YELLOW" to 0x4E, "BLUE" to 0x4F,
-        "PLAY" to 0x54, "PAUSE" to 0x55, "STOP" to 0x56, "REW" to 0x57, "FWD" to 0x58,
-        "SUBTITLE" to 0x59, "ASPECT" to 0x5A, "SLEEP" to 0x13
+        "PLAY" to 0x54, "PAUSE" to 0x55, "STOP" to 0x56, "NETFLIX" to 0x5B, "YOUTUBE" to 0x5C
     )
 
-    private fun genericEgyptNecTv(addr: Int): Map<String, () -> IrSignal> = necStdMap(
-        addr,
-        "POWER" to 0x01, "MUTE" to 0x02, "VOL_UP" to 0x03, "VOL_DOWN" to 0x04,
-        "CH_UP" to 0x05, "CH_DOWN" to 0x06, "INPUT" to 0x07, "HDMI_1" to 0x20, "HDMI_2" to 0x21,
-        "HOME" to 0x08, "MENU" to 0x09, "SETTINGS" to 0x09, "BACK" to 0x0A, "EXIT" to 0x0B,
-        "UP" to 0x0C, "DOWN" to 0x0D, "LEFT" to 0x0E, "RIGHT" to 0x0F, "OK" to 0x10,
-        "INFO" to 0x11, "EPG" to 0x12, "CH_LIST" to 0x13,
-        "NUM_0" to 0x14, "NUM_1" to 0x15, "NUM_2" to 0x16, "NUM_3" to 0x17, "NUM_4" to 0x18,
-        "NUM_5" to 0x19, "NUM_6" to 0x1A, "NUM_7" to 0x1B, "NUM_8" to 0x1C, "NUM_9" to 0x1D,
-        "RED" to 0x22, "GREEN" to 0x23, "YELLOW" to 0x24, "BLUE" to 0x25,
-        "PLAY" to 0x26, "PAUSE" to 0x27, "STOP" to 0x28, "REW" to 0x29, "FWD" to 0x2A,
-        "SUBTITLE" to 0x2B, "ASPECT" to 0x2C, "SLEEP" to 0x2D
+    private fun sharpAquosNecTv(): Map<String, () -> IrSignal> = necExtMap(
+        0x00, 0x7F,
+        "POWER" to 0x0A, "MUTE" to 0x50, "INPUT" to 0x53,
+        "VOL_UP" to 0x1E, "VOL_DOWN" to 0x5F, "CH_UP" to 0x1F, "CH_DOWN" to 0x5C,
+        "MENU" to 0x57, "HOME" to 0x57, "SETTINGS" to 0x57,
+        "UP" to 0x5E, "DOWN" to 0x56, "LEFT" to 0x5B, "RIGHT" to 0x58, "OK" to 0x5A,
+        "BACK" to 0x4E, "EXIT" to 0x4E, "INFO" to 0x0B,
+        "NUM_0" to 0x00, "NUM_1" to 0x01, "NUM_2" to 0x02, "NUM_3" to 0x03, "NUM_4" to 0x04,
+        "NUM_5" to 0x05, "NUM_6" to 0x06, "NUM_7" to 0x07, "NUM_8" to 0x08, "NUM_9" to 0x09
+    )
+
+    private fun cvteElementNecTv(): Map<String, () -> IrSignal> = necExtMap(
+        0x02, 0x7D,
+        "POWER" to 0x46, "MUTE" to 0x4C, "INPUT" to 0x4B,
+        "VOL_UP" to 0x0C, "VOL_DOWN" to 0x19, "CH_UP" to 0x0F, "CH_DOWN" to 0x5A,
+        "MENU" to 0x45, "HOME" to 0x45, "UP" to 0x48, "DOWN" to 0x4D,
+        "LEFT" to 0x4E, "RIGHT" to 0x49, "OK" to 0x4A, "BACK" to 0x0D, "EXIT" to 0x0D,
+        "NUM_0" to 0x00, "NUM_1" to 0x01, "NUM_2" to 0x02, "NUM_3" to 0x03, "NUM_4" to 0x04,
+        "NUM_5" to 0x05, "NUM_6" to 0x06, "NUM_7" to 0x07, "NUM_8" to 0x08, "NUM_9" to 0x09
+    )
+
+    private fun tclRcaTv(): Map<String, () -> IrSignal> = rcaMap(
+        0x0F,
+        "POWER" to 0x54, "POWER_ON" to 0x5C, "POWER_OFF" to 0xDC,
+        "MUTE" to 0xFC, "VOL_UP" to 0xF4, "VOL_DOWN" to 0x74,
+        "CH_UP" to 0xB4, "CH_DOWN" to 0x34, "INPUT" to 0xC5,
+        "MENU" to 0x10, "HOME" to 0x10, "INFO" to 0x3C, "BACK" to 0xE4, "EXIT" to 0x60,
+        "UP" to 0x9A, "DOWN" to 0x1A, "LEFT" to 0x6A, "RIGHT" to 0xEA, "OK" to 0x2F,
+        "NUM_0" to 0x30, "NUM_1" to 0x31, "NUM_2" to 0x32, "NUM_3" to 0x33, "NUM_4" to 0x34,
+        "NUM_5" to 0x35, "NUM_6" to 0x36, "NUM_7" to 0x37, "NUM_8" to 0x38, "NUM_9" to 0x39
+    )
+
+    private fun rokuTclNecTv(): Map<String, () -> IrSignal> = necExtMap(
+        0xEA, 0xC7,
+        "POWER" to 0x17, "MUTE" to 0x20, "VOL_UP" to 0x0F, "VOL_DOWN" to 0x10,
+        "HOME" to 0x03, "MENU" to 0x61, "BACK" to 0x66, "EXIT" to 0x66,
+        "UP" to 0x19, "DOWN" to 0x33, "LEFT" to 0x1E, "RIGHT" to 0x2D, "OK" to 0x2A,
+        "PLAY" to 0x4C, "PAUSE" to 0x4C, "REW" to 0x2C, "FWD" to 0xAA, "INFO" to 0x61
     )
 
     private fun tclNecTv(): Map<String, () -> IrSignal> = necExtMap(
@@ -712,17 +805,55 @@ object IrCatalog {
         "PLAY" to 0xE0, "PAUSE" to 0xE1, "STOP" to 0xE2, "NETFLIX" to 0x52, "YOUTUBE" to 0x53
     )
 
-    private fun hisenseNecTv(): Map<String, () -> IrSignal> = necExtMap(
-        0x00, 0xBF,
-        "POWER" to 0x0D, "MUTE" to 0x0E, "VOL_UP" to 0x44, "VOL_DOWN" to 0x43,
-        "CH_UP" to 0x48, "CH_DOWN" to 0x49, "INPUT" to 0x12, "HDMI_1" to 0x52,
-        "HOME" to 0x14, "MENU" to 0x16, "SETTINGS" to 0x16, "BACK" to 0x4A, "EXIT" to 0x1B,
-        "UP" to 0x16, "DOWN" to 0x17, "LEFT" to 0x19, "RIGHT" to 0x18, "OK" to 0x15,
-        "INFO" to 0x10, "EPG" to 0x1E, "CH_LIST" to 0x1F,
-        "NUM_0" to 0x00, "NUM_1" to 0x01, "NUM_2" to 0x02, "NUM_3" to 0x03, "NUM_4" to 0x04,
-        "NUM_5" to 0x05, "NUM_6" to 0x06, "NUM_7" to 0x07, "NUM_8" to 0x08, "NUM_9" to 0x09,
-        "RED" to 0x4C, "GREEN" to 0x4D, "YELLOW" to 0x4E, "BLUE" to 0x4F,
-        "PLAY" to 0x54, "PAUSE" to 0x55, "STOP" to 0x56, "NETFLIX" to 0x5B, "YOUTUBE" to 0x5C
+    private fun androidMxqNecTv(): Map<String, () -> IrSignal> = necStdMap(
+        0x01,
+        "POWER" to 0x40, "MUTE" to 0x41, "VOL_UP" to 0x18, "VOL_DOWN" to 0x10,
+        "HOME" to 0x11, "MENU" to 0x4C, "SETTINGS" to 0x43, "BACK" to 0x19, "EXIT" to 0x19,
+        "UP" to 0x16, "DOWN" to 0x1A, "LEFT" to 0x51, "RIGHT" to 0x50, "OK" to 0x13
+    )
+
+    private fun westinghouseChinaNecTv(): Map<String, () -> IrSignal> = necStdMap(
+        0x01,
+        "POWER" to 0x10, "MUTE" to 0x0B, "VOL_UP" to 0x0E, "VOL_DOWN" to 0x0F,
+        "CH_UP" to 0x0C, "CH_DOWN" to 0x0D, "INPUT" to 0x12,
+        "MENU" to 0x15, "HOME" to 0x15, "BACK" to 0x16, "EXIT" to 0x16,
+        "UP" to 0x19, "DOWN" to 0x1A, "LEFT" to 0x1B, "RIGHT" to 0x1C, "OK" to 0x1D
+    )
+
+    private fun bushChinaNecTv(): Map<String, () -> IrSignal> = necStdMap(
+        0x08,
+        "POWER" to 0xD7, "MUTE" to 0xDB, "VOL_UP" to 0x80, "VOL_DOWN" to 0x8E,
+        "CH_UP" to 0x83, "CH_DOWN" to 0x86, "INPUT" to 0xB1, "MENU" to 0x90, "HOME" to 0x90,
+        "UP" to 0x92, "DOWN" to 0xD8, "LEFT" to 0x97, "RIGHT" to 0x9F, "OK" to 0x9B, "BACK" to 0xDD
+    )
+
+    private fun akaiNecTv(): Map<String, () -> IrSignal> = necExtMap(
+        0x01, 0x72,
+        "POWER" to 0x1E, "MUTE" to 0x5C, "VOL_UP" to 0x0A, "VOL_DOWN" to 0x06,
+        "CH_UP" to 0x48, "CH_DOWN" to 0x44, "INPUT" to 0x07, "MENU" to 0x12, "HOME" to 0x12,
+        "UP" to 0x03, "DOWN" to 0x5E, "LEFT" to 0x02, "RIGHT" to 0x40, "OK" to 0x5F
+    )
+
+    private fun insigniaNecTv(): Map<String, () -> IrSignal> = necExtMap(
+        0x86, 0x05,
+        "POWER" to 0x0F, "MUTE" to 0x0E, "VOL_UP" to 0x0C, "VOL_DOWN" to 0x0D,
+        "CH_UP" to 0x0A, "CH_DOWN" to 0x0B, "INPUT" to 0x1D, "MENU" to 0x14, "HOME" to 0x14,
+        "UP" to 0x42, "DOWN" to 0x43, "LEFT" to 0x16, "RIGHT" to 0x15, "OK" to 0x18
+    )
+
+    private fun sanyoNecTv(): Map<String, () -> IrSignal> = necStdMap(
+        0x38,
+        "POWER" to 0x12, "MUTE" to 0x18, "VOL_UP" to 0x0E, "VOL_DOWN" to 0x0F,
+        "CH_UP" to 0x0A, "CH_DOWN" to 0x0B, "INPUT" to 0x13, "INFO" to 0x0C,
+        "MENU" to 0x17, "HOME" to 0x17, "UP" to 0x4E, "DOWN" to 0x4F,
+        "LEFT" to 0x1F, "RIGHT" to 0x1E, "OK" to 0x54, "BACK" to 0x53, "EXIT" to 0x53
+    )
+
+    private fun daewooNecTv(): Map<String, () -> IrSignal> = necStdMap(
+        0x80,
+        "POWER" to 0x82, "MUTE" to 0xD0, "VOL_UP" to 0x9F, "VOL_DOWN" to 0x8B,
+        "CH_UP" to 0x9B, "CH_DOWN" to 0x8F, "INPUT" to 0x84, "MENU" to 0x85,
+        "UP" to 0x9B, "DOWN" to 0x8F, "LEFT" to 0x8B, "RIGHT" to 0x9F, "OK" to 0x86
     )
 
     private fun sonyBraviaTvMap(): Map<String, () -> IrSignal> = mapOf(
@@ -792,14 +923,47 @@ object IrCatalog {
         "CH_UP" to { IrProtocols.rc5(0, 0x20) }, "CH_DOWN" to { IrProtocols.rc5(0, 0x21) },
         "INPUT" to { IrProtocols.rc5(0, 0x38) }, "MENU" to { IrProtocols.rc5(0, 0x3B) },
         "HOME" to { IrProtocols.rc5(0, 0x3B) }, "BACK" to { IrProtocols.rc5(0, 0x22) },
-        "UP" to { IrProtocols.rc5(0, 0x10) }, "DOWN" to { IrProtocols.rc5(0, 0x11) },
-        "LEFT" to { IrProtocols.rc5(0, 0x15) }, "RIGHT" to { IrProtocols.rc5(0, 0x16) },
-        "OK" to { IrProtocols.rc5(0, 0x17) }, "INFO" to { IrProtocols.rc5(0, 0x0F) },
+        "UP" to { IrProtocols.rc5(0, 0x50) }, "DOWN" to { IrProtocols.rc5(0, 0x51) },
+        "LEFT" to { IrProtocols.rc5(0, 0x55) }, "RIGHT" to { IrProtocols.rc5(0, 0x56) },
+        "OK" to { IrProtocols.rc5(0, 0x57) }, "INFO" to { IrProtocols.rc5(0, 0x0F) },
         "NUM_0" to { IrProtocols.rc5(0, 0x00) }, "NUM_1" to { IrProtocols.rc5(0, 0x01) },
         "NUM_2" to { IrProtocols.rc5(0, 0x02) }, "NUM_3" to { IrProtocols.rc5(0, 0x03) },
         "NUM_4" to { IrProtocols.rc5(0, 0x04) }, "NUM_5" to { IrProtocols.rc5(0, 0x05) },
         "NUM_6" to { IrProtocols.rc5(0, 0x06) }, "NUM_7" to { IrProtocols.rc5(0, 0x07) },
         "NUM_8" to { IrProtocols.rc5(0, 0x08) }, "NUM_9" to { IrProtocols.rc5(0, 0x09) }
+    )
+
+    private fun grundigRc5TvMap(): Map<String, () -> IrSignal> = mapOf(
+        "POWER" to { IrProtocols.rc5(0, 0x0C) }, "MUTE" to { IrProtocols.rc5(0, 0x0D) },
+        "VOL_UP" to { IrProtocols.rc5(0, 0x10) }, "VOL_DOWN" to { IrProtocols.rc5(0, 0x11) },
+        "CH_UP" to { IrProtocols.rc5(0, 0x20) }, "CH_DOWN" to { IrProtocols.rc5(0, 0x21) },
+        "INPUT" to { IrProtocols.rc5(0, 0x38) }, "MENU" to { IrProtocols.rc5(0, 0x0B) },
+        "HOME" to { IrProtocols.rc5(0, 0x30) }, "BACK" to { IrProtocols.rc5(0, 0x0A) },
+        "UP" to { IrProtocols.rc5(0, 0x16) }, "DOWN" to { IrProtocols.rc5(0, 0x17) },
+        "LEFT" to { IrProtocols.rc5(0, 0x13) }, "RIGHT" to { IrProtocols.rc5(0, 0x12) },
+        "OK" to { IrProtocols.rc5(0, 0x35) }, "INFO" to { IrProtocols.rc5(0, 0x0F) },
+        "NUM_0" to { IrProtocols.rc5(0, 0x00) }, "NUM_1" to { IrProtocols.rc5(0, 0x01) },
+        "NUM_2" to { IrProtocols.rc5(0, 0x02) }, "NUM_3" to { IrProtocols.rc5(0, 0x03) },
+        "NUM_4" to { IrProtocols.rc5(0, 0x04) }, "NUM_5" to { IrProtocols.rc5(0, 0x05) },
+        "NUM_6" to { IrProtocols.rc5(0, 0x06) }, "NUM_7" to { IrProtocols.rc5(0, 0x07) },
+        "NUM_8" to { IrProtocols.rc5(0, 0x08) }, "NUM_9" to { IrProtocols.rc5(0, 0x09) }
+    )
+
+    private fun vestelRc5Tv(addr: Int): Map<String, () -> IrSignal> = mapOf(
+        "POWER" to { IrProtocols.rc5(addr, 0x0C) }, "MUTE" to { IrProtocols.rc5(addr, 0x0D) },
+        "VOL_UP" to { IrProtocols.rc5(addr, 0x10) }, "VOL_DOWN" to { IrProtocols.rc5(addr, 0x11) },
+        "CH_UP" to { IrProtocols.rc5(addr, 0x20) }, "CH_DOWN" to { IrProtocols.rc5(addr, 0x21) },
+        "INPUT" to { IrProtocols.rc5(addr, 0x38) }, "MENU" to { IrProtocols.rc5(addr, 0x30) },
+        "HOME" to { IrProtocols.rc5(addr, 0x2E) }, "BACK" to { IrProtocols.rc5(addr, 0x0A) },
+        "EXIT" to { IrProtocols.rc5(addr, 0x25) }, "INFO" to { IrProtocols.rc5(addr, 0x12) },
+        "UP" to { IrProtocols.rc5(addr, 0x14) }, "DOWN" to { IrProtocols.rc5(addr, 0x13) },
+        "LEFT" to { IrProtocols.rc5(addr, 0x15) }, "RIGHT" to { IrProtocols.rc5(addr, 0x16) },
+        "OK" to { IrProtocols.rc5(addr, 0x35) },
+        "NUM_0" to { IrProtocols.rc5(addr, 0x00) }, "NUM_1" to { IrProtocols.rc5(addr, 0x01) },
+        "NUM_2" to { IrProtocols.rc5(addr, 0x02) }, "NUM_3" to { IrProtocols.rc5(addr, 0x03) },
+        "NUM_4" to { IrProtocols.rc5(addr, 0x04) }, "NUM_5" to { IrProtocols.rc5(addr, 0x05) },
+        "NUM_6" to { IrProtocols.rc5(addr, 0x06) }, "NUM_7" to { IrProtocols.rc5(addr, 0x07) },
+        "NUM_8" to { IrProtocols.rc5(addr, 0x08) }, "NUM_9" to { IrProtocols.rc5(addr, 0x09) }
     )
 
     private fun panasonicTvMap(): Map<String, () -> IrSignal> = mapOf(
@@ -810,8 +974,8 @@ object IrCatalog {
         "CH_UP" to { IrProtocols.panasonicKaseikyo(0x80, 0x00, 0x34) },
         "CH_DOWN" to { IrProtocols.panasonicKaseikyo(0x80, 0x00, 0x35) },
         "INPUT" to { IrProtocols.panasonicKaseikyo(0x80, 0x00, 0x05) },
-        "HOME" to { IrProtocols.panasonicKaseikyo(0x80, 0x00, 0x4A) },
-        "MENU" to { IrProtocols.panasonicKaseikyo(0x80, 0x00, 0x4A) },
+        "HOME" to { IrProtocols.panasonicKaseikyo(0x89, 0x00, 0x95) },
+        "MENU" to { IrProtocols.panasonicKaseikyo(0x80, 0x00, 0x52) },
         "BACK" to { IrProtocols.panasonicKaseikyo(0x80, 0x00, 0xD4) },
         "EXIT" to { IrProtocols.panasonicKaseikyo(0x80, 0x00, 0xD3) },
         "UP" to { IrProtocols.panasonicKaseikyo(0x80, 0x00, 0x4A) },

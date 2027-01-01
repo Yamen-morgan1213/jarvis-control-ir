@@ -22,6 +22,26 @@ enum class SweepPhase(val id: String) {
     STOPPED("stopped")
 }
 
+data class SweepHistoryEntry(
+    val index: Int,
+    val codesetId: String,
+    val brand: String,
+    val category: IrCategory,
+    val variantLabel: String,
+    val protocolLabel: String,
+    val firedAtMs: Long
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("index", index)
+        put("codesetId", codesetId)
+        put("brand", brand)
+        put("category", category.id)
+        put("variant", variantLabel)
+        put("protocol", protocolLabel)
+        put("firedAtMs", firedAtMs)
+    }
+}
+
 data class SweepState(
     val phase: SweepPhase = SweepPhase.IDLE,
     val category: IrCategory = IrCategory.TV,
@@ -29,10 +49,11 @@ data class SweepState(
     val deepScanEnabled: Boolean = true,
     val suggestedRemoteName: String? = null,
     val suggestedRoom: String = "Living Room",
-    val paceMs: Long = 1100L,
+    val paceMs: Long = 1500L,
     val currentIndex: Int = 0,
     val totalCodesets: Int = 0,
     val currentCodeset: IrCodeset? = null,
+    val recentHistory: List<SweepHistoryEntry> = emptyList(),
     val pulseCounter: Int = 0,
     val lockedRemote: SavedRemote? = null,
     val triggeredByMcp: Boolean = false,
@@ -57,7 +78,11 @@ data class SweepState(
             put("currentCodesetId", cs.id)
             put("currentVariant", cs.variantLabel)
             put("currentProtocol", cs.protocolLabel)
+            put("verifyButtons", JSONArray(cs.category.verifyButtons))
         }
+        put("recentHistory", JSONArray().apply {
+            recentHistory.forEach { put(it.toJson()) }
+        })
         lockedRemote?.let { rem ->
             put("locked", true)
             put("lockedCategory", rem.category.id)
@@ -73,10 +98,12 @@ data class SweepState(
 }
 
 /**
- * Ultimate Live Auto-Sweep Controller supporting:
- * 1) Category Auto-Sweep (Egypt/MENA brands + Deep Scan OEM boards)
- * 2) Mega "ALL IR DEVICES" Sweep (`category == null`) firing across EVERY category & protocol
- * 3) Live Pace adjustment (Fast 0.7s / Normal 1.1s / Slow 1.8s), Pause, Back 1 Step, Verify, 1-Tap Lock & Save!
+ * Video-Player-Style Auto-Sweep Controller supporting:
+ * 1) Strictly isolated Category Auto-Sweep (e.g. Fan sweep NEVER fires TV codes!)
+ * 2) Mega "ALL IR DEVICES" Sweep (`category == null`) across every IR category
+ * 3) Full timeline scrubbing: seekToAndFire(index), stepByAndFire(-5/-1/+1/+5), replayCurrent(), pause(), resume()
+ * 4) Recent Fired History strip (last 8 signals with timestamps) so you never restart from 0
+ * 5) 1-Tap Instant Auto-Save (`lockAndSave`) syncing immediately to Gemini MCP
  */
 class SweepController(
     private val hardware: IrHardwareEngine,
@@ -97,11 +124,25 @@ class SweepController(
         onStateBroadcast(stamped)
     }
 
+    private fun appendHistory(existing: List<SweepHistoryEntry>, index: Int, cs: IrCodeset): List<SweepHistoryEntry> {
+        val entry = SweepHistoryEntry(
+            index = index,
+            codesetId = cs.id,
+            brand = cs.brand,
+            category = cs.category,
+            variantLabel = cs.variantLabel,
+            protocolLabel = cs.protocolLabel,
+            firedAtMs = System.currentTimeMillis()
+        )
+        val filtered = existing.filterNot { it.index == index && it.codesetId == cs.id }
+        return (listOf(entry) + filtered).take(8)
+    }
+
     fun start(
         category: IrCategory?, // null = MEGA ALL-DEVICE SWEEP across all categories!
         suggestedRemoteName: String? = null,
         suggestedRoom: String = "Living Room",
-        paceMs: Long = 1100L,
+        paceMs: Long = 1500L,
         deepScan: Boolean = true,
         triggeredByMcp: Boolean = false
     ): Result<SweepState> {
@@ -129,7 +170,7 @@ class SweepController(
 
         sweepJob?.cancel()
         queue = codesets
-        val clampedPace = paceMs.coerceIn(500L, 4000L)
+        val clampedPace = paceMs.coerceIn(700L, 4500L)
 
         val initial = SweepState(
             phase = SweepPhase.RUNNING,
@@ -142,6 +183,7 @@ class SweepController(
             currentIndex = 0,
             totalCodesets = codesets.size,
             currentCodeset = codesets[0],
+            recentHistory = emptyList(),
             pulseCounter = 0,
             lockedRemote = null,
             triggeredByMcp = triggeredByMcp,
@@ -153,7 +195,7 @@ class SweepController(
     }
 
     fun setPace(paceMs: Long) {
-        publish(_state.value.copy(paceMs = paceMs.coerceIn(500L, 4000L)))
+        publish(_state.value.copy(paceMs = paceMs.coerceIn(700L, 4500L)))
     }
 
     private fun launchSweepLoop(startIndex: Int) {
@@ -162,11 +204,13 @@ class SweepController(
             var idx = startIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
             while (isActive && _state.value.phase == SweepPhase.RUNNING && idx < queue.size) {
                 val cs = queue[idx]
+                val curState = _state.value
                 publish(
-                    _state.value.copy(
+                    curState.copy(
                         currentIndex = idx,
                         currentCodeset = cs,
-                        pulseCounter = _state.value.pulseCounter + 1,
+                        recentHistory = appendHistory(curState.recentHistory, idx, cs),
+                        pulseCounter = curState.pulseCounter + 1,
                         lastError = null
                     )
                 )
@@ -200,6 +244,7 @@ class SweepController(
 
     fun resume() {
         val cur = _state.value
+        if (queue.isEmpty()) return
         if (cur.phase == SweepPhase.PAUSED || cur.phase == SweepPhase.VERIFYING) {
             val nextIdx = if (cur.currentIndex >= queue.size - 1) 0 else cur.currentIndex + 1
             publish(cur.copy(phase = SweepPhase.RUNNING, currentIndex = nextIdx, currentCodeset = queue.getOrNull(nextIdx)))
@@ -207,26 +252,53 @@ class SweepController(
         }
     }
 
-    fun stepBackAndFire() {
+    /**
+     * Video-style seek: pauses auto-play, jumps directly to [index], and immediately fires its test pulse!
+     */
+    fun seekToAndFire(index: Int): SweepState {
         val cur = _state.value
-        if (queue.isEmpty()) return
+        if (queue.isEmpty()) return cur
         sweepJob?.cancel()
-        val prevIdx = (cur.currentIndex - 1).coerceAtLeast(0)
-        val cs = queue[prevIdx]
-        publish(
-            cur.copy(
-                phase = SweepPhase.PAUSED,
-                currentIndex = prevIdx,
-                currentCodeset = cs,
-                pulseCounter = cur.pulseCounter + 1
-            )
+        val target = index.coerceIn(0, queue.lastIndex)
+        val cs = queue[target]
+        val next = cur.copy(
+            phase = SweepPhase.PAUSED,
+            currentIndex = target,
+            currentCodeset = cs,
+            recentHistory = appendHistory(cur.recentHistory, target, cs),
+            pulseCounter = cur.pulseCounter + 1,
+            lastError = null
         )
+        publish(next)
         scope.launch {
             cs.encodeButton(cs.category.sweepTestButton)?.let { sig ->
                 hardware.transmit(sig)
                 onHapticTick()
             }
         }
+        return _state.value
+    }
+
+    /**
+     * Video-style step backward/forward by [delta] steps (e.g. -5, -1, +1, +5), auto-pausing and firing immediately.
+     */
+    fun stepByAndFire(delta: Int): SweepState {
+        val cur = _state.value
+        if (queue.isEmpty()) return cur
+        return seekToAndFire(cur.currentIndex + delta)
+    }
+
+    fun stepBackAndFire(): SweepState = stepByAndFire(-1)
+
+    fun stepForwardAndFire(): SweepState = stepByAndFire(+1)
+
+    /**
+     * Re-fires the current candidate immediately (pausing auto-sweep if running) so you can confirm it!
+     */
+    fun replayCurrent(): SweepState {
+        val cur = _state.value
+        if (queue.isEmpty()) return cur
+        return seekToAndFire(cur.currentIndex)
     }
 
     fun markReacted() {
@@ -245,6 +317,19 @@ class SweepController(
         }
     }
 
+    suspend fun fireVerifyButtonSync(button: String): Result<IrTransmitReport> {
+        val cs = _state.value.currentCodeset
+            ?: return Result.failure(IllegalStateException("No active sweep candidate to verify."))
+        val sig = cs.encodeButton(button)
+            ?: return Result.failure(IllegalArgumentException("Button '$button' not supported by ${cs.brand}."))
+        val report = hardware.transmit(sig)
+        if (report.ok) {
+            onHapticTick()
+            return Result.success(report)
+        }
+        return Result.failure(IllegalStateException(report.error ?: "IR transmit failed"))
+    }
+
     fun rejectAndContinue() {
         val cur = _state.value
         if (queue.isEmpty()) return
@@ -253,14 +338,18 @@ class SweepController(
         launchSweepLoop(nextIdx)
     }
 
-    fun lockAndSave(customName: String?, customRoom: String?): SavedRemote? {
+    /**
+     * Immediately locks & auto-saves the current candidate remote (1-tap Auto-Save with zero form friction!)
+     * and syncs live to Gemini MCP.
+     */
+    fun lockAndSave(customName: String? = null, customRoom: String? = null): SavedRemote? {
         sweepJob?.cancel()
         val cur = _state.value
         val cs = cur.currentCodeset ?: return null
         val finalRoom = customRoom?.trim()?.takeIf { it.isNotEmpty() } ?: cur.suggestedRoom
         val finalName = customName?.trim()?.takeIf { it.isNotEmpty() }
             ?: cur.suggestedRemoteName
-            ?: "$finalRoom ${cs.brand} ${cs.category.shortName}"
+            ?: "${cs.brand} ${cs.category.shortName}"
 
         val saved = SavedRemote(
             id = "rem_${System.currentTimeMillis()}_${cs.id}",

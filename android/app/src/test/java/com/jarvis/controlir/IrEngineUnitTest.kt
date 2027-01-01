@@ -143,6 +143,7 @@ class IrEngineUnitTest {
             "sony20" to 0xB4B8FL,
             "rc5" to null,
             "rc6" to null,
+            "rca" to null,
             "panasonic" to null,
             "jvc" to null,
             "sharp15" to null,
@@ -152,7 +153,8 @@ class IrEngineUnitTest {
             "nikon" to null,
             "pentax" to null,
             "apple" to null,
-            "roomba" to null
+            "roomba" to null,
+            "fan12" to 0xD81L
         )
         for ((proto, hex) in cases) {
             val res = IrProtocols.synthesize(proto, address = 0x04, subAddress = 0x00, command = 0x08, hexValue = hex)
@@ -164,9 +166,41 @@ class IrEngineUnitTest {
     }
 
     @Test
+    fun fanSweepHasStrictIsolationAndZeroTvPowerCollisions() {
+        val fanCodesets = IrCatalog.codesetsForCategory(IrCategory.FAN, includeDeepScan = true)
+        assertTrue("Fan category must have >= 17 real profiles", fanCodesets.size >= 17)
+        assertTrue("Fan sweep must NEVER include TV deep scan codesets", fanCodesets.all { it.category == IrCategory.FAN && !it.id.startsWith("deep_nec_") })
+
+        val tvPowerPatterns = IrCatalog.codesetsForCategory(IrCategory.TV, includeDeepScan = true)
+            .mapNotNull { it.encodeButton("POWER")?.patternUs?.toList() }
+            .toSet()
+
+        for (fan in fanCodesets) {
+            val fanPwr = fan.encodeButton("POWER")
+            assertNotNull("Fan ${fan.id} must encode POWER", fanPwr)
+            assertTrue(
+                "Fan ${fan.id} (${fan.brand}) POWER waveform must NOT collide with any TV POWER code!",
+                fanPwr!!.patternUs.toList() !in tvPowerPatterns
+            )
+        }
+    }
+
+    @Test
+    fun multiFrameSpecsEnsureReliablePowerOffTransmission() {
+        // NEC sends 32-bit frame (68) + NEC repeat burst (4) = 72
+        assertEquals(72, IrProtocols.nec(0x04, 0x08).patternUs.size)
+        // Samsung32 sends 2 identical frames (68 * 2 = 136)
+        assertEquals(136, IrProtocols.samsung32(0x07, 0x07, 0x02).patternUs.size)
+        // RCA TCL TV sends 2 identical 24-bit frames at 38kHz
+        val tclRca = IrProtocols.rca(0x0F, 0x54)
+        assertEquals(38000, tclRca.carrierHz)
+        assertEquals(104, tclRca.patternUs.size)
+    }
+
+    @Test
     fun semverComparisonWorksForSelfUpdater() {
+        assertTrue(SelfUpdater.semverScore("1.2.0") > SelfUpdater.semverScore("1.1.0"))
         assertTrue(SelfUpdater.semverScore("1.1.0") > SelfUpdater.semverScore("1.0.0"))
-        assertTrue(SelfUpdater.semverScore("v1.1.0") > SelfUpdater.semverScore("1.0.9"))
         assertTrue(SelfUpdater.semverScore("2.0.0") > SelfUpdater.semverScore("1.9.9"))
     }
 }

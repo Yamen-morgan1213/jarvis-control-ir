@@ -57,6 +57,7 @@ describe("Jarvis Control IR Worker MCP", () => {
       "ir_send",
       "ir_send_brand",
       "ir_sweep_start",
+      "ir_sweep_control",
       "ir_sweep_status",
       "ir_sweep_stop",
       "ir_send_raw",

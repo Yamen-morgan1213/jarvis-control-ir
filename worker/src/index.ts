@@ -123,7 +123,7 @@ export default {
         return jsonResponse({
           ok: true,
           service: "jarvis-control-ir-relay",
-          version: "1.1.0",
+          version: "1.2.0",
           protocol: "mcp-streamable-http",
           githubRepo: env.GITHUB_REPO || "Yamen-morgan1213/jarvis-control-ir",
         });

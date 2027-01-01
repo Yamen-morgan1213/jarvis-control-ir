@@ -235,7 +235,7 @@ fun RawIrLabScreen(
                 else -> {
                     Text("Synthesize any IR protocol bit-frame", style = MaterialTheme.typography.labelLarge, color = c.muted)
                     Spacer(Modifier.height(8.dp))
-                    val protos = listOf("nec", "necx", "samsung32", "sony12", "sony20", "rc5", "rc6", "panasonic", "jvc", "sharp15", "dish", "canon", "nikon", "roomba")
+                    val protos = listOf("nec", "necx", "samsung32", "sony12", "sony20", "rc5", "rc6", "rca", "panasonic", "jvc", "sharp15", "dish", "canon", "nikon", "roomba", "fan12")
                     protos.chunked(4).forEach { row ->
                         Row(modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             row.forEach { p ->

@@ -41,9 +41,10 @@ object IrProtocols {
 
     /**
      * NEC from standard 32-bit MSB hex notation (e.g. LG TV Power 0x20DF10EF).
+     * Emits 1 full 32-bit frame + 1 standard NEC repeat burst (9000/2250/562) matching real physical remotes.
      */
     fun necMsb32(hex32: Long, label: String = "NEC"): IrSignal {
-        val out = IntArray(68)
+        val out = IntArray(72)
         var idx = 0
         out[idx++] = 9000
         out[idx++] = 4500
@@ -52,13 +53,18 @@ object IrProtocols {
             out[idx++] = if (((hex32 ushr bit) and 1L) == 1L) 1687 else 562
         }
         out[idx++] = 562
+        out[idx++] = 40500
+        // Official NEC repeat confirmation burst (critical for reliable TV Power Off)
+        out[idx++] = 9000
+        out[idx++] = 2250
+        out[idx++] = 562
         out[idx] = 40000
         return IrSignal(38000, out, label)
     }
 
     private fun necBytes(b0: Int, b1: Int, b2: Int, b3: Int, label: String): IrSignal {
         val bytes = intArrayOf(b0, b1, b2, b3)
-        val out = IntArray(68)
+        val out = IntArray(72)
         var idx = 0
         out[idx++] = 9000
         out[idx++] = 4500
@@ -69,45 +75,56 @@ object IrProtocols {
             }
         }
         out[idx++] = 562
+        out[idx++] = 40500
+        // Official NEC repeat confirmation burst
+        out[idx++] = 9000
+        out[idx++] = 2250
+        out[idx++] = 562
         out[idx] = 40000
         return IrSignal(38000, out, label)
     }
 
     /**
      * Samsung32 (NECx with 4500us/4500us leader) from LSB-first bytes (e.g. TV addr=0x07, sub=0x07).
+     * Emits 2 complete identical frames separated by 46ms (official Samsung BN59 remote spec).
      */
     fun samsung32(address: Int, subAddress: Int, command: Int): IrSignal {
         val c = command and 0xFF
         val bytes = intArrayOf(address and 0xFF, subAddress and 0xFF, c, c.inv() and 0xFF)
-        val out = IntArray(68)
+        val out = IntArray(136)
         var idx = 0
-        out[idx++] = 4500
-        out[idx++] = 4500
-        for (byte in bytes) {
-            for (bit in 0 until 8) {
-                out[idx++] = 560
-                out[idx++] = if (((byte ushr bit) and 1) == 1) 1690 else 560
+        repeat(2) {
+            out[idx++] = 4500
+            out[idx++] = 4500
+            for (byte in bytes) {
+                for (bit in 0 until 8) {
+                    out[idx++] = 550
+                    out[idx++] = if (((byte ushr bit) and 1) == 1) 1650 else 550
+                }
             }
+            out[idx++] = 550
+            out[idx++] = 46000
         }
-        out[idx++] = 560
-        out[idx] = 45000
         return IrSignal(38000, out, "SAMSUNG32")
     }
 
     /**
      * Samsung32 from 32-bit MSB hex (e.g. Power = 0xE0E040BF).
+     * Emits 2 complete identical frames separated by 46ms (official Samsung spec).
      */
     fun samsungMsb32(hex32: Long): IrSignal {
-        val out = IntArray(68)
+        val out = IntArray(136)
         var idx = 0
-        out[idx++] = 4500
-        out[idx++] = 4500
-        for (bit in 31 downTo 0) {
-            out[idx++] = 560
-            out[idx++] = if (((hex32 ushr bit) and 1L) == 1L) 1690 else 560
+        repeat(2) {
+            out[idx++] = 4500
+            out[idx++] = 4500
+            for (bit in 31 downTo 0) {
+                out[idx++] = 550
+                out[idx++] = if (((hex32 ushr bit) and 1L) == 1L) 1650 else 550
+            }
+            out[idx++] = 550
+            out[idx++] = 46000
         }
-        out[idx++] = 560
-        out[idx] = 45000
         return IrSignal(38000, out, "SAMSUNG32")
     }
 
@@ -178,6 +195,7 @@ object IrProtocols {
 
     /**
      * Philips RC5 (36 kHz, 14-bit Manchester bi-phase with auto-toggling toggle bit).
+     * Emits 2 identical frames with the SAME toggle bit per press (official Philips spec).
      */
     fun rc5(address: Int, command: Int, forcedToggle: Boolean? = null): IrSignal {
         val toggle = forcedToggle ?: rc5Toggle.getAndSet(!rc5Toggle.get())
@@ -189,7 +207,6 @@ object IrProtocols {
         for (i in 0 until 5) bits[3 + i] = (address ushr (4 - i)) and 1
         for (i in 0 until 6) bits[8 + i] = (command ushr (5 - i)) and 1
 
-        // Manchester: 1 = space(889)+mark(889), 0 = mark(889)+space(889)
         val rawLevels = ArrayList<Pair<Boolean, Int>>(28)
         for (b in bits) {
             if (b == 1) {
@@ -200,12 +217,16 @@ object IrProtocols {
                 rawLevels.add(false to 889)
             }
         }
-        val merged = mergeLevelsToPattern(rawLevels, trailingGapUs = 88900)
-        return IrSignal(36000, merged, "RC5")
+        val frame = mergeLevelsToPattern(rawLevels, trailingGapUs = 88900)
+        val dual = IntArray(frame.size * 2)
+        frame.copyInto(dual, 0)
+        frame.copyInto(dual, frame.size)
+        return IrSignal(36000, dual, "RC5")
     }
 
     /**
      * Philips RC6 Mode 0 (36 kHz, 2666/889 leader + start + 3 mode bits + double-width toggle + 16 bits).
+     * Emits 2 identical frames with the SAME toggle bit per press (official Philips spec).
      */
     fun rc6(address: Int, command: Int, forcedToggle: Boolean? = null): IrSignal {
         val toggle = forcedToggle ?: rc6Toggle.getAndSet(!rc6Toggle.get())
@@ -233,8 +254,11 @@ object IrProtocols {
                 levels.add(false to t); levels.add(true to t)
             }
         }
-        val merged = mergeLevelsToPattern(levels, trailingGapUs = 60000)
-        return IrSignal(36000, merged, "RC6")
+        val frame = mergeLevelsToPattern(levels, trailingGapUs = 60000)
+        val dual = IntArray(frame.size * 2)
+        frame.copyInto(dual, 0)
+        frame.copyInto(dual, frame.size)
+        return IrSignal(36000, dual, "RC6")
     }
 
     private fun mergeLevelsToPattern(levels: List<Pair<Boolean, Int>>, trailingGapUs: Int): IntArray {
@@ -264,6 +288,7 @@ object IrProtocols {
 
     /**
      * Panasonic / Kaseikyo 48-bit (36.7 kHz): OEM(0x02, 0x20), device, subdevice, function, XOR checksum.
+     * Emits 2 frames separated by 74ms (official Panasonic remote spec).
      */
     fun panasonicKaseikyo(
         device: Int,
@@ -277,18 +302,20 @@ object IrProtocols {
         val f = function and 0xFF
         val checksum = (d xor s xor f) and 0xFF
         val bytes = intArrayOf(oem1 and 0xFF, oem2 and 0xFF, d, s, f, checksum)
-        val out = IntArray(2 + 48 * 2 + 2)
+        val out = IntArray((2 + 48 * 2 + 2) * 2)
         var idx = 0
-        out[idx++] = 3500
-        out[idx++] = 1750
-        for (byte in bytes) {
-            for (bit in 0 until 8) {
-                out[idx++] = 435
-                out[idx++] = if (((byte ushr bit) and 1) == 1) 1305 else 435
+        repeat(2) {
+            out[idx++] = 3500
+            out[idx++] = 1750
+            for (byte in bytes) {
+                for (bit in 0 until 8) {
+                    out[idx++] = 435
+                    out[idx++] = if (((byte ushr bit) and 1) == 1) 1305 else 435
+                }
             }
+            out[idx++] = 435
+            out[idx++] = 74000
         }
-        out[idx++] = 435
-        out[idx] = 74000
         return IrSignal(36700, out, "PANASONIC_KASEIKYO")
     }
 
@@ -521,9 +548,53 @@ object IrProtocols {
     }
 
     /**
+     * RCA / TCL 24-bit protocol (38 kHz, 4000/4000 leader, 4-bit addr + 8-bit cmd + ~addr + ~cmd, LSB-first).
+     * Emits 2 frames matching official TCL Android/Google TV & RCA remotes (verified from Flipper firmware).
+     */
+    fun rca(address4: Int, command8: Int): IrSignal {
+        val a = address4 and 0x0F
+        val c = command8 and 0xFF
+        val na = a.inv() and 0x0F
+        val nc = c.inv() and 0xFF
+        val data = a or (c shl 4) or (na shl 12) or (nc shl 16)
+        val out = IntArray((2 + 24 * 2 + 2) * 2)
+        var idx = 0
+        repeat(2) {
+            out[idx++] = 4000
+            out[idx++] = 4000
+            for (bit in 0 until 24) {
+                out[idx++] = 500
+                out[idx++] = if (((data ushr bit) and 1) == 1) 2000 else 1000
+            }
+            out[idx++] = 500
+            out[idx++] = 8000
+        }
+        return IrSignal(38000, out, "RCA")
+    }
+
+    /**
+     * Universal 12-bit Pulse-Width Fan protocol (38 kHz, no leader, 1260/420='1', 420/1260='0', 3 frames).
+     * Used by the majority of Egypt/global Stand Fans, Wall Fans, Tower Fans, and Air Coolers.
+     */
+    fun fan12Bit(code12: Int): IrSignal {
+        val list = ArrayList<Int>(3 * 24)
+        repeat(3) {
+            for (bit in 11 downTo 0) {
+                if (((code12 ushr bit) and 1) == 1) {
+                    list.add(1260); list.add(420)
+                } else {
+                    list.add(420); list.add(1260)
+                }
+            }
+            // Replace last bit space with inter-frame gap (~7200us)
+            list[list.lastIndex] = 7200
+        }
+        return IrSignal(38000, list.toIntArray(), "FAN_12BIT")
+    }
+
+    /**
      * Dynamic Protocol Synthesizer: lets Gemini MCP or Raw IR Lab forge ANY protocol frame on the fly
-     * for completely unlisted hardware (supports nec, necx, samsung32, sony12, sony15, sony20, rc5, rc6,
-     * panasonic, jvc, sharp15, lg28, dish, canon, nikon, pentax, apple, roomba).
+     * for completely unlisted hardware (20 protocols).
      */
     fun synthesize(
         protocol: String,
@@ -541,6 +612,7 @@ object IrProtocols {
             "sony20", "sirc20" -> Result.success(if (hexValue != null) sonyMsb(hexValue, 20) else sonySirc20(address, subAddress, command))
             "rc5" -> Result.success(rc5(address, command))
             "rc6" -> Result.success(rc6(address, command))
+            "rca", "tcl_rca" -> Result.success(rca(address, command))
             "panasonic", "kaseikyo" -> Result.success(panasonicKaseikyo(address, subAddress, command))
             "jvc" -> Result.success(jvc(address, command))
             "sharp", "sharp15" -> Result.success(sharp15(address, command))
@@ -551,9 +623,10 @@ object IrProtocols {
             "pentax" -> Result.success(pentaxShutter(delay3s = command != 0))
             "apple", "apple_tv" -> Result.success(appleTv(command))
             "roomba" -> Result.success(roomba(command))
+            "fan12", "fan_12bit" -> Result.success(fan12Bit(hexValue?.toInt() ?: command))
             else -> Result.failure(
                 IllegalArgumentException(
-                    "Unsupported protocol '$protocol'. Supported: nec, necx, samsung32, sony12, sony15, sony20, rc5, rc6, panasonic, jvc, sharp15, lg28, dish, canon, nikon, pentax, apple, roomba."
+                    "Unsupported protocol '$protocol'. Supported: nec, necx, samsung32, sony12, sony15, sony20, rc5, rc6, rca, panasonic, jvc, sharp15, lg28, dish, canon, nikon, pentax, apple, roomba, fan12."
                 )
             )
         }

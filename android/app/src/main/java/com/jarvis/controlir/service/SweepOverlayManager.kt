@@ -23,7 +23,7 @@ import com.jarvis.controlir.ir.SweepState
 /**
  * Sleek native ColorOS 16 floating overlay displayed when Gemini triggers an
  * "I Don't Know the Brand" auto-sweep remotely while the user is in another app.
- * Displays the live brand pulsing + a giant unmistakable "IT REACTED!" button + 1-tap Lock & Save!
+ * Features video-style Prev / Pause / Replay / Next controls + 1-tap IT REACTED! Auto-Save.
  */
 class SweepOverlayManager(
     private val context: Context,
@@ -40,6 +40,8 @@ class SweepOverlayManager(
     private var primaryBtn: TextView? = null
     private var backBtn: TextView? = null
     private var pauseBtn: TextView? = null
+    private var replayBtn: TextView? = null
+    private var nextBtn: TextView? = null
     private var closeBtn: TextView? = null
 
     fun canShowOverlay(): Boolean = Settings.canDrawOverlays(context)
@@ -65,6 +67,25 @@ class SweepOverlayManager(
         v.toFloat(),
         context.resources.displayMetrics
     ).toInt()
+
+    private fun makeSmallBtn(label: String, marginEndDp: Int = 6, onClick: () -> Unit): TextView {
+        return TextView(context).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#262D3D"))
+                cornerRadius = dp(14).toFloat()
+            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (marginEndDp > 0) marginEnd = dp(marginEndDp)
+            }
+            setOnClickListener { onClick() }
+        }
+    }
 
     private fun ensureCreated() {
         if (rootView != null) return
@@ -107,7 +128,7 @@ class SweepOverlayManager(
         brandView = TextView(context).apply {
             text = "Scanning..."
             setTextColor(Color.WHITE)
-            textSize = 24f
+            textSize = 23f
             typeface = Typeface.DEFAULT_BOLD
             setPadding(0, dp(8), 0, dp(2))
         }
@@ -132,12 +153,12 @@ class SweepOverlayManager(
         card.addView(progressBar)
 
         primaryBtn = TextView(context).apply {
-            text = "IT REACTED!"
+            text = "IT REACTED! · AUTO-SAVE"
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            textSize = 19f
+            textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(16), dp(18), dp(16), dp(18))
+            setPadding(dp(16), dp(17), dp(16), dp(17))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#10B981"))
                 cornerRadius = dp(20).toFloat()
@@ -153,37 +174,14 @@ class SweepOverlayManager(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        backBtn = TextView(context).apply {
-            text = "← Back 1"
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            textSize = 13.5f
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#262D3D"))
-                cornerRadius = dp(14).toFloat()
-            }
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(8)
-            }
-            setOnClickListener { sweepController.stepBackAndFire() }
-        }
-        pauseBtn = TextView(context).apply {
-            text = "Pause"
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            textSize = 13.5f
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#262D3D"))
-                cornerRadius = dp(14).toFloat()
-            }
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
+        backBtn = makeSmallBtn("◀ Prev", 6) { sweepController.stepBackAndFire() }
+        pauseBtn = makeSmallBtn("Pause", 6) { }
+        replayBtn = makeSmallBtn("↻", 6) { sweepController.replayCurrent() }
+        nextBtn = makeSmallBtn("Next ▶", 0) { sweepController.stepForwardAndFire() }
         secondaryRow.addView(backBtn)
         secondaryRow.addView(pauseBtn)
+        secondaryRow.addView(replayBtn)
+        secondaryRow.addView(nextBtn)
         card.addView(secondaryRow)
 
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -220,57 +218,66 @@ class SweepOverlayManager(
         } else 0
         progressBar?.progress = pct
 
+        val catTitle = if (state.isAllCategoriesMode) {
+            "ALL · ${state.activeCategory.displayName.uppercase()}"
+        } else {
+            state.category.displayName.uppercase()
+        }
+
         when (state.phase) {
             SweepPhase.RUNNING, SweepPhase.PAUSED -> {
-                val catHeader = if (state.isAllCategoriesMode) {
-                    "ALL IR · ${state.activeCategory.shortName.uppercase()}"
-                } else {
-                    state.category.displayName.uppercase()
-                }
-                titleView?.text = "JARVIS IR SWEEP · $catHeader (${state.currentIndex + 1}/${state.totalCodesets})"
+                titleView?.text = "JARVIS IR SWEEP · $catTitle (${state.currentIndex + 1}/${state.totalCodesets})"
                 brandView?.text = cs?.brand ?: "Scanning..."
                 subtitleView?.text = if (state.phase == SweepPhase.PAUSED) {
-                    "Paused on ${cs?.variantLabel ?: ""} — tap IT REACTED! or Resume"
+                    "Paused · Use ◀ Prev / ↻ / Next ▶ or Auto-Save"
                 } else {
-                    "Pulsing ${cs?.protocolLabel ?: ""} · Point phone at device"
+                    "${cs?.variantLabel ?: ""} · ${cs?.protocolLabel ?: "IR"}"
                 }
-                primaryBtn?.text = "IT REACTED!"
-                (primaryBtn?.background as? GradientDrawable)?.setColor(Color.parseColor("#10B981"))
-                primaryBtn?.setOnClickListener { sweepController.markReacted() }
+                primaryBtn?.text = "IT REACTED! · AUTO-SAVE"
+                primaryBtn?.background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#10B981"))
+                    cornerRadius = dp(20).toFloat()
+                }
+                primaryBtn?.setOnClickListener { sweepController.lockAndSave() }
                 backBtn?.visibility = View.VISIBLE
-                pauseBtn?.text = if (state.phase == SweepPhase.PAUSED) "Resume" else "Pause"
+                replayBtn?.visibility = View.VISIBLE
+                nextBtn?.visibility = View.VISIBLE
+                pauseBtn?.visibility = View.VISIBLE
+                pauseBtn?.text = if (state.phase == SweepPhase.PAUSED) "▶ Play" else "⏸ Pause"
                 pauseBtn?.setOnClickListener {
                     if (state.phase == SweepPhase.PAUSED) sweepController.resume() else sweepController.pause()
                 }
             }
 
             SweepPhase.VERIFYING -> {
-                titleView?.text = "VERIFY MATCH · ${state.activeCategory.shortName.uppercase()} · ${cs?.brand ?: ""}"
-                brandView?.text = "${cs?.brand ?: ""} Locked Candidate"
-                val testKey = state.activeCategory.verifyButtons.getOrNull(1) ?: state.activeCategory.sweepTestButton
-                subtitleView?.text = "Tap 'Save & Unlock' now or test $testKey to confirm"
-                primaryBtn?.text = "SAVE & UNLOCK FULL REMOTE"
-                (primaryBtn?.background as? GradientDrawable)?.setColor(Color.parseColor("#1677FF"))
-                primaryBtn?.setOnClickListener {
-                    sweepController.lockAndSave(state.suggestedRemoteName, state.suggestedRoom)
+                titleView?.text = "CANDIDATE MATCHED · ${cs?.brand ?: ""}"
+                brandView?.text = "${cs?.brand ?: ""} (${cs?.protocolLabel ?: ""})"
+                subtitleView?.text = "Tap Save to lock full control for Jarvis!"
+                primaryBtn?.text = "SAVE & UNLOCK FULL CONTROL"
+                primaryBtn?.background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#1677FF"))
+                    cornerRadius = dp(20).toFloat()
                 }
-                backBtn?.visibility = View.VISIBLE
-                backBtn?.text = "Test $testKey"
-                backBtn?.setOnClickListener { sweepController.fireVerifyButton(testKey) }
-                pauseBtn?.text = "Try Next"
-                pauseBtn?.setOnClickListener { sweepController.rejectAndContinue() }
+                primaryBtn?.setOnClickListener { sweepController.lockAndSave() }
+                pauseBtn?.text = "Next ▶"
+                pauseBtn?.setOnClickListener { sweepController.stepForwardAndFire() }
             }
 
             SweepPhase.LOCKED -> {
-                titleView?.text = "PAIRED & SAVED!"
-                brandView?.text = state.lockedRemote?.name ?: cs?.brand ?: "Saved"
-                subtitleView?.text = "Full control unlocked in app & for Jarvis!"
-                primaryBtn?.text = "DONE"
-                (primaryBtn?.background as? GradientDrawable)?.setColor(Color.parseColor("#10B981"))
-                primaryBtn?.setOnClickListener { sweepController.resetToIdle() }
+                titleView?.text = "AUTO-SAVED TO JARVIS MCP"
+                brandView?.text = state.lockedRemote?.name ?: cs?.brand ?: "Saved!"
+                subtitleView?.text = "Full IR control unlocked for Gemini & app."
+                primaryBtn?.text = "Done"
+                primaryBtn?.background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#10B981"))
+                    cornerRadius = dp(20).toFloat()
+                }
+                primaryBtn?.setOnClickListener { dismissInternal() }
                 backBtn?.visibility = View.GONE
-                pauseBtn?.text = "Close"
-                pauseBtn?.setOnClickListener { sweepController.resetToIdle() }
+                pauseBtn?.visibility = View.GONE
+                replayBtn?.visibility = View.GONE
+                nextBtn?.visibility = View.GONE
+                mainHandler.postDelayed({ dismissInternal() }, 2400L)
             }
 
             else -> dismissInternal()
@@ -282,7 +289,6 @@ class SweepOverlayManager(
             try {
                 windowManager.removeView(v)
             } catch (_: Throwable) {
-                // ignore
             }
         }
         rootView = null

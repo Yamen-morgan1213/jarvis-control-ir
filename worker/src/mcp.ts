@@ -3,7 +3,7 @@ import type { CommandResult, IrDevicePoolDO } from "./pool-do";
 
 const SERVER_INFO = {
   name: "jarvis-control-ir",
-  version: "1.1.0",
+  version: "1.2.0",
 };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-03-26", "2024-11-05"];
@@ -86,18 +86,18 @@ export const MCP_TOOLS = [
   {
     name: "ir_send",
     description:
-      "Transmit an IR button, batched button sequence (e.g. ['POWER', 'VOL_UP*3'] or ['MUTE', 'WAIT:400', 'VOL_DOWN*2']), or full stateful HVAC AC packet on a saved remote.",
+      "Transmit an IR button, batched button sequence (e.g. ['POWER', 'VOL_UP*3']), or full stateful HVAC AC packet on a saved remote. If the user says the device didn't respond, pass switch_variant='next' (or 'prev') to automatically switch and save the next verified codeset variant for that remote and fire immediately.",
     inputSchema: {
       type: "object",
       required: ["remote_name"],
       properties: {
         remote_name: {
           type: "string",
-          description: "Saved remote name (case-insensitive exact or partial match, e.g. 'Living Room TV', 'Bedroom AC', 'Canon Camera', 'Shop Hikvision').",
+          description: "Saved remote name (case-insensitive exact or partial match, e.g. 'Living Room TV', 'Bedroom AC', 'Canon Camera').",
         },
         button: {
           type: "string",
-          description: "Button key to fire (e.g. 'POWER', 'VOL_UP', 'MUTE', 'SHUTTER', 'SHUTTER_2S', 'VIDEO_REC', 'QUAD', 'RED', 'COOL_24', 'CLEAN'). Optional if sequence or ac_state is provided.",
+          description: "Button key to fire (e.g. 'POWER', 'POWER_OFF', 'VOL_UP', 'MUTE', 'SHUTTER', 'SPEED', 'SWING', 'QUAD', 'RED', 'COOL_24'). Optional if sequence or ac_state is provided.",
         },
         repeat: {
           type: "integer",
@@ -112,6 +112,15 @@ export const MCP_TOOLS = [
           description: "Batched sequence of buttons in one call. Supports 'BTN*N' repeat and 'WAIT:ms' syntax.",
         },
         ac_state: AC_STATE_SCHEMA,
+        switch_variant: {
+          type: "string",
+          enum: ["next", "prev"],
+          description: "Optional: switch this saved remote to the next or previous verified code variant and auto-save before firing.",
+        },
+        codeset_id: {
+          type: "string",
+          description: "Optional explicit codesetId to assign and auto-save on this remote before firing.",
+        },
         device: DEVICE_PARAM,
       },
     },
@@ -119,7 +128,7 @@ export const MCP_TOOLS = [
   {
     name: "ir_send_brand",
     description:
-      "Transmit directly by category + brand even before saving a remote (e.g. 'turn off Samsung TV', 'trigger Canon camera shutter', 'open Hikvision CCTV menu', 'start Roomba'). Use category='all' to search across all categories.",
+      "Transmit directly by category + brand even before saving a remote (e.g. 'turn off Samsung TV', 'turn on Fresh Fan', 'trigger Canon shutter'). Set auto_save=true or save_as to immediately save the working remote into the app automatically.",
     inputSchema: {
       type: "object",
       required: ["category", "brand"],
@@ -131,17 +140,17 @@ export const MCP_TOOLS = [
         },
         brand: {
           type: "string",
-          description: "Brand name (e.g. 'Samsung', 'LG', 'Tornado', 'Carrier', 'Canon', 'Nikon', 'Sony', 'Hikvision', 'Dahua', 'beIN', 'Roomba', '24-Key RGB Strip').",
+          description: "Brand name (e.g. 'Samsung', 'LG', 'Tornado', 'Fresh', 'Carrier', 'Canon', 'Nikon', 'Sony', 'Hikvision', 'beIN', 'Roomba').",
         },
         button: {
           type: "string",
-          description: "Button key (e.g. 'POWER', 'VOL_UP', 'SHUTTER', 'MENU'). Optional if sequence or ac_state is provided.",
+          description: "Button key (e.g. 'POWER', 'VOL_UP', 'SPEED', 'SHUTTER', 'MENU'). Optional if sequence or ac_state is provided.",
         },
         codeset_index: {
           type: "integer",
           minimum: 0,
           maximum: 20,
-          description: "0-based codeset index for brands with multiple IR protocols/variants (default 0).",
+          description: "0-based codeset index for brands with multiple IR protocols/variants (default 0). Increment if variant 0 didn't respond.",
         },
         repeat: {
           type: "integer",
@@ -156,13 +165,17 @@ export const MCP_TOOLS = [
           description: "Optional batched sequence (e.g. ['POWER', 'WAIT:400', 'VOL_UP*3', 'RIGHT*2', 'OK']).",
         },
         ac_state: AC_STATE_SCHEMA,
+        auto_save: {
+          type: "boolean",
+          description: "If true, automatically save this brand+codeset into the app without asking the user to tap Save.",
+        },
         save_as: {
           type: "string",
-          description: "Optional remote name to immediately save this verified brand+codeset permanently into the app.",
+          description: "Optional custom remote name to immediately save this verified brand+codeset permanently into the app.",
         },
         room: {
           type: "string",
-          description: "Optional room name when saving with save_as (default 'Living Room').",
+          description: "Optional room name when saving (default 'Living Room').",
         },
         device: DEVICE_PARAM,
       },
@@ -171,22 +184,22 @@ export const MCP_TOOLS = [
   {
     name: "ir_sweep_start",
     description:
-      "Start the live 'I Don't Know the Brand' auto-sweep on the phone. Supports ANY specific category (tv, ac, camera, cctv, receiver, fan, projector, audio, led, media, appliance) OR category='all' (Mega-Sweep firing across EVERY category + deep OEM boards!) so you can detect and lock literally ANY unknown IR device. Opens the live screen/floating overlay with a giant 'IT REACTED!' button. Poll ir_sweep_status afterwards.",
+      "Start the live video-style 'I Don't Know the Brand' auto-sweep on the phone with strictly isolated categories (Fan sweep NEVER fires TV codes!). Opens a video-timeline scrubber on the phone with Prev/Next/Replay and 1-tap Auto-Save. Use ir_sweep_status (includes recentHistory) and ir_sweep_control (pause, prev, next, jump, replay, verify, lock_and_save) to rewind, verify, and auto-save by voice!",
     inputSchema: {
       type: "object",
       properties: {
         category: {
           type: "string",
           enum: ["all", "tv", "ac", "camera", "cctv", "receiver", "fan", "projector", "audio", "led", "media", "appliance"],
-          description: "Category to sweep, or 'all' to Mega-Sweep across every IR device category (default 'all').",
+          description: "Category to sweep (use specific category like 'tv' or 'fan' when known to avoid triggering nearby devices; use 'all' only when device type is unknown).",
         },
         deep_scan: {
           type: "boolean",
-          description: "Include universal generic China/OEM NEC board addresses for unlisted no-name devices (default true).",
+          description: "Include universal generic China/OEM TV boards during TV or 'all' sweeps (default true; ignored for Fans/AC/Cameras to guarantee zero TV interference).",
         },
         remote_name: {
           type: "string",
-          description: "Optional default name to save once the user taps 'IT REACTED!' (e.g. 'Living Room TV').",
+          description: "Optional default name to auto-save once locked (e.g. 'Living Room TV').",
         },
         room: {
           type: "string",
@@ -194,9 +207,49 @@ export const MCP_TOOLS = [
         },
         pace_ms: {
           type: "integer",
-          minimum: 500,
-          maximum: 4000,
-          description: "Milliseconds between test pulses (default 1100ms).",
+          minimum: 700,
+          maximum: 4500,
+          description: "Milliseconds between test pulses (default 1500ms for comfortable reaction time).",
+        },
+        device: DEVICE_PARAM,
+      },
+    },
+  },
+  {
+    name: "ir_sweep_control",
+    description:
+      "Control an active 'I Don't Know the Brand' sweep like a video player by voice! If the user says 'Wait, it reacted a second ago!', call action='prev' (steps=1 or 2) or jump to an index from recentHistory, call action='replay' or action='verify' (button='VOL_UP'/'MUTE'/'SPEED') to confirm, then call action='lock_and_save' to auto-save permanently with zero manual tapping.",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: {
+          type: "string",
+          enum: ["pause", "resume", "prev", "next", "jump", "replay", "verify", "lock_and_save"],
+          description: "Video-style sweep transport & save command.",
+        },
+        steps: {
+          type: "integer",
+          minimum: 1,
+          maximum: 15,
+          description: "Number of signals to step backward/forward for action='prev' or 'next' (default 1).",
+        },
+        index: {
+          type: "integer",
+          minimum: 0,
+          description: "Exact 0-based signal index for action='jump' (from ir_sweep_status recentHistory).",
+        },
+        button: {
+          type: "string",
+          description: "Optional verification button for action='verify' (e.g. 'VOL_UP', 'MUTE', 'POWER', 'SPEED', 'SWING', 'SHUTTER').",
+        },
+        remote_name: {
+          type: "string",
+          description: "Optional custom name when calling action='lock_and_save'.",
+        },
+        room: {
+          type: "string",
+          description: "Optional room label when calling action='lock_and_save'.",
         },
         device: DEVICE_PARAM,
       },
@@ -205,7 +258,7 @@ export const MCP_TOOLS = [
   {
     name: "ir_sweep_status",
     description:
-      "Check the live status of an 'I Don't Know the Brand' sweep (idle, running, paused, verifying, locked, stopped). Once the user taps 'IT REACTED!' and locks the remote, returns the locked category, brand, codesetId, saved remote_name, and availableButtons so you immediately have full control.",
+      "Check the live status of an auto-sweep (idle, running, paused, verifying, locked, stopped) including current signal AND recentHistory (last 8 fired signals with exact index, brand, category, and timestamp so you can rewind cleanly with ir_sweep_control).",
     inputSchema: {
       type: "object",
       properties: {
@@ -226,13 +279,13 @@ export const MCP_TOOLS = [
   {
     name: "ir_send_raw",
     description:
-      "Transmit ANY unlisted IR signal on Earth using (1) protocol forge (protocol + hex or address/command), (2) pronto_hex (CCF Pronto Hex), OR (3) carrier_hz + pattern_us (microseconds). Optionally save it permanently as a custom button inside the app.",
+      "Transmit ANY unlisted IR signal on Earth using (1) protocol forge (20 protocols incl. nec, necx, samsung32, sony12/15/20, rc5, rc6, rca, panasonic, jvc, sharp15, lg28, dish, canon, nikon, pentax, apple, roomba, fan12), (2) pronto_hex, OR (3) carrier_hz + pattern_us. Optionally save it permanently as a custom button inside the app.",
     inputSchema: {
       type: "object",
       properties: {
         protocol: {
           type: "string",
-          enum: ["nec", "necx", "samsung32", "sony12", "sony15", "sony20", "rc5", "rc6", "panasonic", "jvc", "sharp15", "lg28", "dish", "canon", "nikon", "pentax", "apple", "roomba"],
+          enum: ["nec", "necx", "samsung32", "sony12", "sony15", "sony20", "rc5", "rc6", "rca", "panasonic", "jvc", "sharp15", "lg28", "dish", "canon", "nikon", "pentax", "apple", "roomba", "fan12"],
           description: "Dynamic Protocol Forge: synthesize a real IR bit-frame directly on the phone.",
         },
         hex: {
@@ -392,6 +445,8 @@ async function dispatchToolCall(
         );
       }
       const repeat = asInt(args.repeat, 1, 1, 20);
+      const switchVariant = asString(args.switch_variant)?.toLowerCase();
+      const codesetId = asString(args.codeset_id);
       const res = await stub.invokeCommand({
         device,
         action: "send_remote",
@@ -401,6 +456,8 @@ async function dispatchToolCall(
           repeat,
           sequence: sequence ?? null,
           ac_state: acState ?? null,
+          switch_variant: switchVariant ?? null,
+          codeset_id: codesetId ?? null,
         }),
         timeoutMs: Math.min(30_000, 10_000 + (sequence?.length ?? repeat) * 600),
         requireIrEmitter: true,
@@ -431,6 +488,7 @@ async function dispatchToolCall(
       }
       const codesetIndex = asInt(args.codeset_index, 0, 0, 20);
       const repeat = asInt(args.repeat, 1, 1, 20);
+      const autoSave = args.auto_save === true;
       const saveAs = asString(args.save_as);
       const room = asString(args.room);
       const res = await stub.invokeCommand({
@@ -444,6 +502,7 @@ async function dispatchToolCall(
           repeat,
           sequence: sequence ?? null,
           ac_state: acState ?? null,
+          auto_save: autoSave,
           save_as: saveAs ?? null,
           room: room ?? null,
         }),
@@ -458,7 +517,7 @@ async function dispatchToolCall(
       const deepScan = typeof args.deep_scan === "boolean" ? args.deep_scan : true;
       const remoteName = asString(args.remote_name);
       const room = asString(args.room);
-      const paceMs = asInt(args.pace_ms, 1100, 500, 4000);
+      const paceMs = asInt(args.pace_ms, 1500, 700, 4500);
       const res = await stub.invokeCommand({
         device,
         action: "sweep_start",
@@ -471,6 +530,36 @@ async function dispatchToolCall(
         }),
         timeoutMs: 10_000,
         requireIrEmitter: true,
+      });
+      return formatCommandResult(res);
+    }
+
+    case "ir_sweep_control": {
+      const action = asString(args.action)?.toLowerCase();
+      if (!action) {
+        return textResult(
+          { error: "action is required (pause, resume, prev, next, jump, replay, verify, lock_and_save)." },
+          true
+        );
+      }
+      const steps = asInt(args.steps, 1, 1, 15);
+      const index = asInt(args.index, 0, 0, 1000);
+      const button = asString(args.button);
+      const remoteName = asString(args.remote_name);
+      const room = asString(args.room);
+      const res = await stub.invokeCommand({
+        device,
+        action: "sweep_control",
+        payloadJson: JSON.stringify({
+          action,
+          steps,
+          index,
+          button: button ?? null,
+          remote_name: remoteName ?? null,
+          room: room ?? null,
+        }),
+        timeoutMs: 10_000,
+        requireIrEmitter: false,
       });
       return formatCommandResult(res);
     }

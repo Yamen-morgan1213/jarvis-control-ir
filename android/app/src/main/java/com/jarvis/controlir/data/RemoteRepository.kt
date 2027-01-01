@@ -73,6 +73,19 @@ class RemoteRepository(
         updated
     }
 
+    fun updateCodeset(remoteId: String, newCodeset: com.jarvis.controlir.ir.IrCodeset): SavedRemote? = synchronized(lock) {
+        val current = _remotes.value.toMutableList()
+        val idx = current.indexOfFirst { it.id == remoteId }
+        if (idx < 0) return@synchronized null
+        val updated = current[idx].copy(
+            codesetId = newCodeset.id,
+            brand = newCodeset.brand
+        )
+        current[idx] = updated
+        persistLocked(current)
+        updated
+    }
+
     fun addOrUpdateCustomButton(
         remoteName: String,
         room: String,

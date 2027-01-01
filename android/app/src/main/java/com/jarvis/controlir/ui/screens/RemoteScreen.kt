@@ -69,7 +69,9 @@ import androidx.compose.ui.unit.sp
 import com.jarvis.controlir.ir.AcFanSpeed
 import com.jarvis.controlir.ir.AcMode
 import com.jarvis.controlir.ir.AcState
+import com.jarvis.controlir.ir.IrCatalog
 import com.jarvis.controlir.ir.IrCategory
+import com.jarvis.controlir.ir.IrCodeset
 import com.jarvis.controlir.ir.SavedRemote
 import com.jarvis.controlir.ui.components.ColorOsCard
 import com.jarvis.controlir.ui.components.IrPulseIndicator
@@ -85,11 +87,17 @@ fun RemoteScreen(
     onBack: () -> Unit,
     onSendButton: (String) -> Unit,
     onSendAcState: (AcState) -> Unit,
+    onSwitchCodeset: (IrCodeset) -> Unit,
     onOpenRawLabForRemote: () -> Unit,
     onDeleteRemote: () -> Unit
 ) {
     val c = LocalColorOs.current
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    val variants = remember(remote.id, remote.category, remote.brand, remote.codesetId) {
+        IrCatalog.variantsForSavedRemote(remote)
+    }
+    val currentVariantIdx = variants.indexOfFirst { it.id.equals(remote.codesetId, ignoreCase = true) }.coerceAtLeast(0)
+    val activeCodeset = variants.getOrNull(currentVariantIdx)
 
     if (showDeleteConfirm) {
         AlertDialog(
@@ -145,6 +153,71 @@ fun RemoteScreen(
             IconButton(onClick = { showDeleteConfirm = true }) {
                 Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = c.muted)
             }
+        }
+
+        // Sleek 1-Tap Live Variant Switcher (if Power/keys don't respond, switch code in-place without re-pairing!)
+        if (variants.size > 1 && activeCodeset != null) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = c.card,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 2.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = {
+                            val prevIdx = if (currentVariantIdx <= 0) variants.lastIndex else currentVariantIdx - 1
+                            onSwitchCodeset(variants[prevIdx])
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            contentDescription = "Previous code",
+                            tint = c.accent
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "Code ${currentVariantIdx + 1}/${variants.size} · ${activeCodeset.variantLabel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = c.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Not reacting? Tap ◀ ▶ to switch code (${activeCodeset.protocolLabel})",
+                            fontSize = 10.sp,
+                            color = c.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            val nextIdx = (currentVariantIdx + 1) % variants.size
+                            onSwitchCodeset(variants[nextIdx])
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Next code",
+                            tint = c.accent
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
         }
 
         Column(

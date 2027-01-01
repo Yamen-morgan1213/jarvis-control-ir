@@ -27,8 +27,8 @@ android {
         applicationId = "com.jarvis.controlir"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
 
         buildConfigField("String", "DEFAULT_RELAY_URL", "\"$defaultRelayUrlProp\"")
         buildConfigField("String", "GITHUB_REPO", "\"Yamen-morgan1213/jarvis-control-ir\"")
