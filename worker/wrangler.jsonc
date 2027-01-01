@@ -1,0 +1,46 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "jarvis-control-ir-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-31",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "vars": {
+    "GITHUB_REPO": "Yamen-morgan1213/jarvis-control-ir"
+  },
+  "secrets": {
+    "required": ["JARVIS_SECRET_TOKEN"]
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "IR_POOL",
+        "class_name": "IrDevicePoolDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["IrDevicePoolDO"]
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "APP_RELEASES",
+      "id": "5add518d59214bf090ad004a449964c6"
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.05
+    }
+  }
+}

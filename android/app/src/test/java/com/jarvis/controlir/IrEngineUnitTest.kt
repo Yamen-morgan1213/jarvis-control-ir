@@ -1,0 +1,137 @@
+package com.jarvis.controlir
+
+import com.jarvis.controlir.ir.AcFanSpeed
+import com.jarvis.controlir.ir.AcMode
+import com.jarvis.controlir.ir.AcState
+import com.jarvis.controlir.ir.HvacEncoders
+import com.jarvis.controlir.ir.HvacProtocol
+import com.jarvis.controlir.ir.IrCatalog
+import com.jarvis.controlir.ir.IrCategory
+import com.jarvis.controlir.ir.IrProtocols
+import com.jarvis.controlir.update.SelfUpdater
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class IrEngineUnitTest {
+
+    @Test
+    fun necStandardMatchesMsb32ForLgTvPower() {
+        // LG TV Power is standard NEC address 0x04, command 0x08 -> MSB32 0x20DF10EF
+        assertEquals(0x20DF10EFL, IrProtocols.necStandardToMsb32(0x04, 0x08))
+        val std = IrProtocols.nec(0x04, 0x08)
+        val msb = IrProtocols.necMsb32(0x20DF10EFL)
+        assertEquals(38000, std.carrierHz)
+        assertArrayEquals(std.patternUs, msb.patternUs)
+    }
+
+    @Test
+    fun samsung32Uses4500LeaderAndMatchesMsb32() {
+        val a = IrProtocols.samsung32(0x07, 0x07, 0x02)
+        val b = IrProtocols.samsungMsb32(0xE0E040BFL)
+        assertEquals(38000, a.carrierHz)
+        assertEquals(4500, a.patternUs[0])
+        assertEquals(4500, a.patternUs[1])
+        assertArrayEquals(a.patternUs, b.patternUs)
+    }
+
+    @Test
+    fun cameraProtocolsHaveAuthenticCarriersAndTimings() {
+        val canonNow = IrProtocols.canonRc(delay2s = false)
+        val canon2s = IrProtocols.canonRc(delay2s = true)
+        assertEquals(32768, canonNow.carrierHz)
+        assertEquals(7330, canonNow.patternUs[1])
+        assertEquals(5360, canon2s.patternUs[1])
+
+        val nikon = IrProtocols.nikonMlL3()
+        assertEquals(38400, nikon.carrierHz)
+        assertEquals(2000, nikon.patternUs[0])
+        assertEquals(27830, nikon.patternUs[1])
+
+        val sonyDslr = IrProtocols.sonyMsb(0xB4B8FL, 20)
+        assertEquals(40000, sonyDslr.carrierHz)
+        assertEquals(2400, sonyDslr.patternUs[0])
+        assertTrue(sonyDslr.patternUs.size > 100)
+    }
+
+    @Test
+    fun rc5AndRc6AlternateToggleBit() {
+        val r5a = IrProtocols.rc5(0, 0x0C, forcedToggle = false)
+        val r5b = IrProtocols.rc5(0, 0x0C, forcedToggle = true)
+        assertEquals(36000, r5a.carrierHz)
+        assertTrue(!r5a.patternUs.contentEquals(r5b.patternUs))
+
+        val r6a = IrProtocols.rc6(0, 0x0C, forcedToggle = false)
+        val r6b = IrProtocols.rc6(0, 0x0C, forcedToggle = true)
+        assertEquals(36000, r6a.carrierHz)
+        assertTrue(!r6a.patternUs.contentEquals(r6b.patternUs))
+    }
+
+    @Test
+    fun prontoHexDecodesCarrierAndPulsesAccurately() {
+        // 0x006D => ~38.028 kHz
+        val res = IrProtocols.decodeProntoHex("0000 006D 0000 0002 0013 011F 0013 0180")
+        assertTrue(res.isSuccess)
+        val sig = res.getOrThrow()
+        assertTrue(sig.carrierHz in 37800..38300)
+        assertEquals(4, sig.patternUs.size)
+        assertTrue(sig.patternUs.all { it > 0 })
+
+        val bad = IrProtocols.decodeProntoHex("0100 006D 0000 0002 0013 011F")
+        assertTrue(bad.isFailure)
+    }
+
+    @Test
+    fun allTenStatefulHvacEncodersProduceValidFrames() {
+        val states = listOf(
+            AcState(power = true, tempC = 16, mode = AcMode.COOL, fan = AcFanSpeed.HIGH, swing = true),
+            AcState(power = true, tempC = 24, mode = AcMode.AUTO, fan = AcFanSpeed.AUTO, swing = false),
+            AcState(power = true, tempC = 30, mode = AcMode.HEAT, fan = AcFanSpeed.LOW, swing = true),
+            AcState(power = false, tempC = 22, mode = AcMode.DRY, fan = AcFanSpeed.MED, swing = false)
+        )
+        for (proto in HvacProtocol.entries) {
+            for (st in states) {
+                val sig = HvacEncoders.encode(proto, st)
+                assertEquals("Carrier must be 38kHz for $proto", 38000, sig.carrierHz)
+                assertTrue("$proto pattern length must be even and >= 40", sig.patternUs.size >= 40 && sig.patternUs.size % 2 == 0)
+                assertTrue("$proto durations must be positive", sig.patternUs.all { it >= 200 })
+            }
+        }
+    }
+
+    @Test
+    fun catalogPrioritizesEgyptBrandsAndEveryButtonEncodesCleanly() {
+        val tvBrands = IrCatalog.brandsForCategory(IrCategory.TV)
+        assertEquals(listOf("LG", "Samsung", "Tornado", "Fresh", "Sharp", "Unionaire"), tvBrands.take(6))
+
+        val acBrands = IrCatalog.brandsForCategory(IrCategory.AC)
+        assertEquals(listOf("Carrier", "Fresh", "Sharp", "Tornado", "Unionaire", "Midea"), acBrands.take(6))
+
+        val camBrands = IrCatalog.brandsForCategory(IrCategory.CAMERA)
+        assertEquals(listOf("Canon", "Nikon", "Sony"), camBrands.take(3))
+
+        val rcvBrands = IrCatalog.brandsForCategory(IrCategory.RECEIVER)
+        assertEquals(listOf("beIN", "Humax", "Starsat", "Qmax", "Tiger", "Trumann"), rcvBrands.take(6))
+
+        assertTrue("Catalog should have >= 90 codesets", IrCatalog.allCodesets.size >= 90)
+        for (cs in IrCatalog.allCodesets) {
+            val buttons = cs.availableButtons()
+            assertTrue("${cs.id} must have buttons", buttons.isNotEmpty())
+            for (btn in buttons) {
+                val sig = cs.encodeButton(btn)
+                assertNotNull("Failed to encode $btn on ${cs.id}", sig)
+                assertTrue("Carrier in range for ${cs.id}:$btn", sig!!.carrierHz in 25000..60000)
+                assertTrue("Pattern valid for ${cs.id}:$btn", sig.patternUs.size >= 4 && sig.patternUs.all { it >= 20 })
+            }
+        }
+    }
+
+    @Test
+    fun semverComparisonWorksForSelfUpdater() {
+        assertTrue(SelfUpdater.semverScore("1.0.1") > SelfUpdater.semverScore("1.0.0"))
+        assertTrue(SelfUpdater.semverScore("v1.1.0") > SelfUpdater.semverScore("1.0.9"))
+        assertTrue(SelfUpdater.semverScore("2.0.0") > SelfUpdater.semverScore("1.9.9"))
+    }
+}

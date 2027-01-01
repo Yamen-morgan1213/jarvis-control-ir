@@ -1,0 +1,510 @@
+package com.jarvis.controlir.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.jarvis.controlir.McpConnectionState
+import com.jarvis.controlir.ir.IrCategory
+import com.jarvis.controlir.ir.SavedRemote
+import com.jarvis.controlir.ir.SweepPhase
+import com.jarvis.controlir.ir.SweepState
+import com.jarvis.controlir.ui.components.ColorOsCard
+import com.jarvis.controlir.ui.components.IconBadge
+import com.jarvis.controlir.ui.components.RepeatableIrSurface
+import com.jarvis.controlir.ui.components.StatusPill
+import com.jarvis.controlir.ui.components.categoryAccentColor
+import com.jarvis.controlir.ui.components.categoryIcon
+import com.jarvis.controlir.ui.theme.LocalColorOs
+import com.jarvis.controlir.update.ReleaseInfo
+import com.jarvis.controlir.update.UpdateUiState
+
+@Composable
+fun HomeScreen(
+    remotes: List<SavedRemote>,
+    connectionState: McpConnectionState,
+    hasIrEmitter: Boolean,
+    sweepState: SweepState,
+    updateState: UpdateUiState,
+    onOpenRemote: (SavedRemote) -> Unit,
+    onQuickPower: (SavedRemote) -> Unit,
+    onAddDevice: () -> Unit,
+    onOpenRawLab: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenActiveSweep: () -> Unit,
+    onDownloadUpdate: (ReleaseInfo) -> Unit,
+    onInstallUpdate: (java.io.File) -> Unit
+) {
+    val c = LocalColorOs.current
+    val rooms = remember(remotes) { listOf("All") + remotes.map { it.room }.distinct() }
+    var selectedRoom by remember { mutableStateOf("All") }
+    if (selectedRoom !in rooms) selectedRoom = "All"
+
+    val filtered = remember(remotes, selectedRoom) {
+        if (selectedRoom == "All") remotes else remotes.filter { it.room == selectedRoom }
+    }
+
+    Scaffold(
+        containerColor = c.canvas,
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = onAddDevice,
+                containerColor = c.accent,
+                contentColor = Color.White,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.navigationBarsPadding(),
+                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                text = { Text("Add Device", fontWeight = FontWeight.SemiBold) }
+            )
+        }
+    ) { innerPadding ->
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(bottom = innerPadding.calculateBottomPadding()),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 104.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Top ColorOS Header + Live MCP Status Pill
+            item(span = { GridItemSpan(2) }) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Jarvis Control IR",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = c.ink
+                        )
+                        Text(
+                            text = if (remotes.isEmpty()) "Full-Capacity Hardware Remote" else "${remotes.size} saved remote${if (remotes.size == 1) "" else "s"}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = c.muted
+                        )
+                    }
+                    val (dot, bg, txt) = when (connectionState) {
+                        McpConnectionState.CONNECTED -> Triple(c.success, c.successSoft, c.success)
+                        McpConnectionState.CONNECTING, McpConnectionState.RECONNECTING -> Triple(c.warning, c.warningSoft, c.warning)
+                        McpConnectionState.UNCONFIGURED, McpConnectionState.DISCONNECTED -> Triple(c.muted, c.cardAlt, c.muted)
+                    }
+                    StatusPill(
+                        label = connectionState.label,
+                        dotColor = dot,
+                        bgColor = bg,
+                        textColor = txt,
+                        onClick = onOpenSettings
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Rounded.Settings, contentDescription = "Settings", tint = c.ink)
+                    }
+                }
+            }
+
+            // 1-Tap In-App Self-Updater Banner
+            item(span = { GridItemSpan(2) }) {
+                AnimatedVisibility(
+                    visible = updateState is UpdateUiState.Available ||
+                        updateState is UpdateUiState.Downloading ||
+                        updateState is UpdateUiState.ReadyToInstall
+                ) {
+                    UpdateBannerCard(
+                        updateState = updateState,
+                        onDownload = onDownloadUpdate,
+                        onInstall = onInstallUpdate
+                    )
+                }
+            }
+
+            // Active Sweep Banner (when Jarvis/Gemini triggered sweep or user paused it)
+            if (sweepState.phase == SweepPhase.RUNNING ||
+                sweepState.phase == SweepPhase.PAUSED ||
+                sweepState.phase == SweepPhase.VERIFYING
+            ) {
+                item(span = { GridItemSpan(2) }) {
+                    ColorOsCard(
+                        containerColor = c.successSoft,
+                        borderColor = c.success.copy(alpha = 0.4f),
+                        onClick = onOpenActiveSweep
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconBadge(Icons.Rounded.Radar, c.success, size = 40.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Auto-Sweep Active · ${sweepState.category.displayName}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = c.ink
+                                )
+                                Text(
+                                    text = "Testing ${sweepState.currentCodeset?.brand ?: "..."} — Tap to open IT REACTED!",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = c.muted
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Hardware Emitter Notice (only shown if device lacks ConsumerIrManager emitter)
+            if (!hasIrEmitter) {
+                item(span = { GridItemSpan(2) }) {
+                    ColorOsCard(
+                        containerColor = c.warningSoft,
+                        borderColor = c.warning.copy(alpha = 0.4f),
+                        padding = PaddingValues(14.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = c.warning)
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = "No built-in IR blaster detected on this phone (hasIrEmitter = false). Install on your Oppo Reno 16 5G for hardware blasting.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = c.ink
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Quick Action Bar: Room Chips + Raw IR Lab Pill
+            item(span = { GridItemSpan(2) }) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LazyRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(rooms) { room ->
+                            val selected = room == selectedRoom
+                            Surface(
+                                shape = CircleShape,
+                                color = if (selected) c.ink else c.card,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (selected) c.ink else c.border
+                                ),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { selectedRoom = room }
+                            ) {
+                                Text(
+                                    text = room,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) c.canvas else c.muted,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        shape = CircleShape,
+                        color = c.card,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, c.border),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenRawLab)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.Tune,
+                                contentDescription = "Raw IR Lab",
+                                tint = c.accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = "Raw Lab",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = c.ink,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Empty State OR Saved Remotes Grid
+            if (filtered.isEmpty()) {
+                item(span = { GridItemSpan(2) }) {
+                    ColorOsCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        padding = PaddingValues(24.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            IconBadge(Icons.Rounded.Radar, c.accent, size = 56.dp, iconSize = 28.dp)
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                text = "No remotes added yet",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = c.ink
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Control TVs, ACs, DSLR Cameras, Fans, Projectors, Nilesat Receivers, Audio, LED Strips, or any Raw IR signal — or tap Auto Sweep if you don't know the brand.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = c.muted
+                            )
+                            Spacer(Modifier.height(18.dp))
+                            Button(
+                                onClick = onAddDevice,
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = c.accent),
+                                modifier = Modifier.fillMaxWidth().height(50.dp)
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Pair Your First Device", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            } else {
+                items(filtered, key = { it.id }) { remote ->
+                    RemoteGridCard(
+                        remote = remote,
+                        onOpen = { onOpenRemote(remote) },
+                        onQuickPower = { onQuickPower(remote) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteGridCard(
+    remote: SavedRemote,
+    onOpen: () -> Unit,
+    onQuickPower: () -> Unit
+) {
+    val c = LocalColorOs.current
+    val tint = categoryAccentColor(remote.category)
+
+    ColorOsCard(
+        modifier = Modifier.fillMaxWidth(),
+        padding = PaddingValues(16.dp),
+        onClick = onOpen
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            IconBadge(
+                icon = categoryIcon(remote.category),
+                tint = tint,
+                size = 42.dp,
+                iconSize = 21.dp
+            )
+            RepeatableIrSurface(
+                onTrigger = onQuickPower,
+                shape = CircleShape,
+                containerColor = c.cardAlt,
+                pressedColor = tint.copy(alpha = 0.2f),
+                borderColor = c.border,
+                modifier = Modifier.size(38.dp)
+            ) {
+                Icon(
+                    imageVector = if (remote.category == IrCategory.CAMERA) {
+                        Icons.Rounded.CameraAlt
+                    } else {
+                        Icons.Rounded.PowerSettingsNew
+                    },
+                    contentDescription = "Quick trigger",
+                    tint = if (remote.category == IrCategory.CAMERA) tint else c.danger,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = remote.name,
+            style = MaterialTheme.typography.titleMedium,
+            color = c.ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = "${remote.brand} · ${remote.room}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = c.muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (remote.category == IrCategory.AC) {
+            Spacer(Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(c.accentSoft)
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = if (remote.acState.power) {
+                        "${remote.acState.tempC}°C · ${remote.acState.mode.label}"
+                    } else {
+                        "AC Off · ${remote.acState.tempC}°C"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = c.accent,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateBannerCard(
+    updateState: UpdateUiState,
+    onDownload: (ReleaseInfo) -> Unit,
+    onInstall: (java.io.File) -> Unit
+) {
+    val c = LocalColorOs.current
+    ColorOsCard(
+        containerColor = c.accentSoft,
+        borderColor = c.accent.copy(alpha = 0.35f),
+        padding = PaddingValues(16.dp)
+    ) {
+        when (updateState) {
+            is UpdateUiState.Available -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconBadge(Icons.Rounded.SystemUpdate, c.accent, size = 40.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Update Available · v${updateState.info.versionName}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = c.ink
+                        )
+                        Text(
+                            text = updateState.info.releaseNotes,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = c.muted,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = { onDownload(updateState.info) },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = c.accent),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                    ) {
+                        Text("Update", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            is UpdateUiState.Downloading -> {
+                Text(
+                    text = "Downloading v${updateState.info.versionName}... ${updateState.progressPct}%",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = c.ink
+                )
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(
+                    progress = { updateState.progressPct / 100f },
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                    color = c.accent,
+                    trackColor = c.card
+                )
+            }
+
+            is UpdateUiState.ReadyToInstall -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "v${updateState.info.versionName} Ready to Install",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = c.ink
+                        )
+                        Text(
+                            text = "Same signature — keeps all remotes & token intact.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = c.muted
+                        )
+                    }
+                    Button(
+                        onClick = { onInstall(updateState.apkFile) },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = c.success)
+                    ) {
+                        Text("Install", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            else -> Unit
+        }
+    }
+}

@@ -1,0 +1,5 @@
+-keepattributes Signature,InnerClasses,EnclosingMethod
+-keep class com.jarvis.controlir.ir.** { *; }
+-keep class com.jarvis.controlir.data.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**

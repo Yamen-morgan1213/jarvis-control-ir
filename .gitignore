@@ -1,0 +1,32 @@
+# Secrets & signing material (NEVER commit!)
+*.jks
+*.keystore
+*.p12
+keystore.properties
+local.properties
+.env
+.env.*
+.dev.vars
+.jarvis-secrets/
+.jarvis-keystore/
+
+# Node / Worker
+node_modules/
+worker/.wrangler/
+worker/dist/
+worker/worker-configuration.d.ts
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/captures/
+android/.idea/
+android/*.iml
+*.apk
+*.aab
+*.ap_
+
+# OS / Misc
+.DS_Store
+Thumbs.db
