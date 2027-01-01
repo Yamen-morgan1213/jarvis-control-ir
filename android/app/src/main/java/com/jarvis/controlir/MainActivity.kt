@@ -180,8 +180,13 @@ private fun JarvisIrRoot(
         }
     }
 
-    fun startSweep(cat: IrCategory?) {
-        val res = app.sweepController.start(category = cat, deepScan = true, triggeredByMcp = false)
+    fun startSweep(cat: IrCategory?, brandFilter: String? = null) {
+        val res = app.sweepController.start(
+            category = cat,
+            deepScan = true,
+            triggeredByMcp = false,
+            brandFilter = brandFilter
+        )
         res.fold(
             onSuccess = { route = ScreenRoute.Sweep },
             onFailure = { onToast(it.message ?: "Unable to start IR sweep") }
@@ -197,7 +202,8 @@ private fun JarvisIrRoot(
             updateState = updateState,
             onOpenRemote = { route = ScreenRoute.Remote(it.id) },
             onQuickPower = { rem ->
-                if (rem.category == IrCategory.AC) {
+                val cs = IrCatalog.findCodesetById(rem.codesetId)
+                if (rem.category == IrCategory.AC && cs?.hvacProtocol != null) {
                     fireRemoteAcState(rem, rem.acState.copy(power = !rem.acState.power))
                 } else {
                     fireRemoteButton(rem, rem.category.sweepTestButton)
@@ -230,6 +236,7 @@ private fun JarvisIrRoot(
             category = cur.category,
             onBack = { route = ScreenRoute.PickCategory },
             onStartAutoSweep = { cat -> startSweep(cat) },
+            onStartBrandSweep = { cat, brand -> startSweep(cat, brand) },
             onTestCodesetButton = { cs, btn ->
                 scope.launch {
                     val sig = cs.encodeButton(btn) ?: return@launch

@@ -522,22 +522,18 @@ class IrKeepaliveService : Service() {
         val variants = if (requestedCat != null) {
             IrCatalog.findCodesets(requestedCat, brandQuery)
         } else {
-            IrCatalog.allCodesets.filter {
-                it.brand.contains(brandQuery, ignoreCase = true) ||
-                    brandQuery.contains(it.brand, ignoreCase = true) ||
-                    it.variantLabel.contains(brandQuery, ignoreCase = true)
-            }
+            IrCatalog.findCodesetsAcrossAllCategories(brandQuery)
         }
         if (variants.isEmpty()) {
             val available = if (requestedCat != null) {
-                IrCatalog.brandsForCategory(requestedCat).joinToString(", ")
+                IrCatalog.brandsForCategory(requestedCat).take(30).joinToString(", ") + " (and ${IrCatalog.brandsForCategory(requestedCat).size} total)"
             } else {
                 "Use ir_sweep_start(category='all') or ir_send_raw(protocol=...)"
             }
             return Triple(
                 false,
                 null,
-                "No codeset found for brand '$brandQuery' in category '${requestedCat?.id ?: "all"}'. Available: $available."
+                "No codeset found for brand '$brandQuery' in category '${requestedCat?.id ?: "all"}'. Top available: $available."
             )
         }
 
@@ -654,8 +650,9 @@ class IrKeepaliveService : Service() {
         val isAll = catId.isEmpty() || catId.equals("all", ignoreCase = true) || catId.equals("any", ignoreCase = true)
         val cat = if (isAll) null else {
             IrCategory.fromId(catId)
-                ?: return Triple(false, null, "Invalid sweep category '$catId'. Use 'all', tv, ac, camera, cctv, receiver, fan, projector, audio, led, media, or appliance.")
+                ?: return Triple(false, null, "Invalid sweep category '$catId'. Use 'all', tv, ac, fan, camera, cctv, receiver, media, dvd, projector, audio, led, purifier, vacuum, heater, or appliance.")
         }
+        val brandFilter = payload.optString("brand").takeIf { it.isNotBlank() && it != "null" }
         val remoteName = payload.optString("remote_name").takeIf { it.isNotBlank() && it != "null" }
         val room = payload.optString("room").takeIf { it.isNotBlank() && it != "null" } ?: "Living Room"
         val paceMs = payload.optLong("pace_ms", 1500L).coerceIn(700L, 4500L)
@@ -667,12 +664,17 @@ class IrKeepaliveService : Service() {
             suggestedRoom = room,
             paceMs = paceMs,
             deepScan = deepScan,
-            triggeredByMcp = true
+            triggeredByMcp = true,
+            brandFilter = brandFilter
         )
 
         return started.fold(
             onSuccess = { sweepState ->
-                val label = cat?.displayName ?: "ALL IR Devices"
+                val label = if (brandFilter != null && cat != null) {
+                    "$brandFilter ${cat.shortName}"
+                } else {
+                    cat?.displayName ?: "ALL IR Devices"
+                }
                 postSweepNotification(label)
                 if (!app.sweepOverlay.canShowOverlay()) {
                     try {
@@ -687,7 +689,7 @@ class IrKeepaliveService : Service() {
                 Triple(true, JSONObject().apply {
                     put("started", true)
                     put("overlayActive", app.sweepOverlay.canShowOverlay())
-                    put("instructions", "Point Oppo Reno 16 at the $label. The sweep has video-style scrub/Prev/Next controls and 1-tap Auto-Save. If the user says it reacted a moment ago, call ir_sweep_control(action='prev') or check recentHistory in ir_sweep_status, verify with action='verify', and save immediately with action='lock_and_save'.")
+                    put("instructions", "Point Oppo Reno 16 at the $label. Exhaustive hardware sweep started (${sweepState.totalCodesets} unique codes) with video-style scrub/Prev/Next controls and 1-tap Auto-Save. If the user says it reacted a moment ago, call ir_sweep_control(action='prev') or check recentHistory in ir_sweep_status, verify with action='verify', and save immediately with action='lock_and_save'.")
                     put("sweepState", sweepState.toJson())
                 }, null)
             },

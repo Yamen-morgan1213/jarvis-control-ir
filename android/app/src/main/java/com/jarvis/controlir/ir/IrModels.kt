@@ -5,23 +5,28 @@ import org.json.JSONObject
 
 enum class IrCategory(
     val id: String,
+    val assetKey: String,
     val displayName: String,
     val shortName: String,
     val sweepTestButton: String,
     val verifyButtons: List<String>
 ) {
-    TV("tv", "TV", "TV", "POWER", listOf("POWER", "VOL_UP", "MUTE")),
-    AC("ac", "Air Conditioner", "AC", "POWER_ON", listOf("COOL_24", "POWER_OFF", "COOL_20")),
-    CAMERA("camera", "DSLR & Mirrorless Cameras", "Camera", "SHUTTER", listOf("SHUTTER", "SHUTTER_2S", "VIDEO_REC")),
-    CCTV("cctv", "Security Cameras / CCTV / PTZ", "CCTV", "MENU", listOf("MENU", "POWER", "QUAD")),
-    RECEIVER("receiver", "Satellite Receiver", "Receiver", "POWER", listOf("POWER", "CH_UP", "MUTE")),
-    FAN("fan", "Fan & Air Cooler", "Fan", "POWER", listOf("POWER", "SPEED", "SWING")),
-    PROJECTOR("projector", "Projector", "Projector", "POWER", listOf("POWER", "MUTE", "SOURCE")),
-    AUDIO("audio", "Soundbar & Audio", "Audio", "POWER", listOf("POWER", "VOL_UP", "MUTE")),
-    LED("led", "RGB LED & Smart Lamps", "LED", "ON", listOf("RED", "GREEN", "OFF")),
-    MEDIA("media", "DVD / TV Box / Console", "Media", "POWER", listOf("POWER", "PLAY", "MENU")),
-    APPLIANCE("appliance", "Smart Home / Vacuums / Car / Curtains", "Home+", "POWER", listOf("POWER", "MODE", "OK")),
-    RAW("raw", "Raw IR Lab & Protocol Forge", "Raw Lab", "POWER", listOf("POWER"));
+    TV("tv", "tv", "TV", "TV", "POWER", listOf("POWER", "VOL_UP", "MUTE")),
+    AC("ac", "ac", "Air Conditioner", "AC", "POWER_ON", listOf("COOL_24", "POWER_OFF", "COOL_20")),
+    FAN("fan", "fan", "Fan & Air Cooler", "Fan", "POWER", listOf("POWER", "SPEED", "SWING")),
+    CAMERA("camera", "camera", "DSLR & Mirrorless Cameras", "Camera", "SHUTTER", listOf("SHUTTER", "SHUTTER_2S", "VIDEO_REC")),
+    CCTV("cctv", "cctv", "Security Cameras / CCTV / PTZ", "CCTV", "MENU", listOf("MENU", "POWER", "QUAD")),
+    RECEIVER("receiver", "stb", "Satellite & Cable Box", "STB", "POWER", listOf("POWER", "CH_UP", "MUTE")),
+    MEDIA("media", "tv_box", "TV Box & Streaming", "TV Box", "POWER", listOf("POWER", "HOME", "OK")),
+    DVD("dvd", "dvd", "DVD / Blu-Ray / VCR / CD", "DVD", "POWER", listOf("POWER", "PLAY", "EJECT")),
+    PROJECTOR("projector", "projector", "Projector", "Projector", "POWER", listOf("POWER", "MUTE", "SOURCE")),
+    AUDIO("audio", "audio", "Soundbar & Audio / AVR", "Audio", "POWER", listOf("POWER", "VOL_UP", "MUTE")),
+    LED("led", "led", "RGB LED & Smart Lights", "Lights", "ON", listOf("RED", "GREEN", "OFF")),
+    PURIFIER("purifier", "purifier", "Air Purifier & Humidifier", "Purifier", "POWER", listOf("POWER", "SPEED", "MODE")),
+    VACUUM("vacuum", "vacuum", "Robot Vacuum & Cleaners", "Vacuum", "POWER", listOf("POWER", "HOME", "MODE")),
+    HEATER("heater", "heater", "Heater & Fireplace", "Heater", "POWER", listOf("POWER", "TEMP_UP", "MODE")),
+    APPLIANCE("appliance", "appliance", "Curtains / Car / KVM & All Else", "More+", "POWER", listOf("POWER", "MODE", "OK")),
+    RAW("raw", "raw", "Raw IR Lab & Protocol Forge", "Raw Lab", "POWER", listOf("POWER"));
 
     companion object {
         fun fromId(id: String?): IrCategory? {
@@ -30,13 +35,18 @@ enum class IrCategory(
             return when (norm) {
                 "cam", "cameras", "dslr", "mirrorless", "shutter" -> CAMERA
                 "dvr", "nvr", "ptz", "security", "security_camera", "surveillance" -> CCTV
-                "stb", "sat", "satellite", "set_top_box", "nilesat" -> RECEIVER
-                "soundbar", "speaker", "avr", "home_theater" -> AUDIO
-                "lamp", "light", "rgb", "led_strip" -> LED
-                "dvd", "bluray", "streaming", "tvbox", "console" -> MEDIA
-                "vacuum", "curtain", "purifier", "heater", "car", "hdmi", "smart_home", "appliances" -> APPLIANCE
+                "stb", "sat", "satellite", "cable", "set_top_box", "nilesat" -> RECEIVER
+                "tv_box", "tvbox", "streaming", "console", "apple_tv", "mibox" -> MEDIA
+                "dvd", "bluray", "blu_ray", "blu-ray", "vcr", "cd", "laserdisc" -> DVD
+                "soundbar", "speaker", "avr", "home_theater", "amp", "amplifier" -> AUDIO
+                "lamp", "light", "lights", "rgb", "led_strip" -> LED
+                "purifier", "air_purifier", "humidifier", "dehumidifier" -> PURIFIER
+                "vacuum", "robot", "robot_vacuum", "cleaner", "roomba" -> VACUUM
+                "heater", "fireplace", "radiator", "water_heater" -> HEATER
+                "curtain", "curtains", "blinds", "car", "hdmi", "kvm", "bidet", "smart_home", "appliances", "other", "misc" -> APPLIANCE
                 else -> entries.firstOrNull {
-                    it.id == norm || it.displayName.lowercase() == norm || it.shortName.lowercase() == norm
+                    it.id == norm || it.assetKey == norm ||
+                        it.displayName.lowercase() == norm || it.shortName.lowercase() == norm
                 }
             }
         }
@@ -195,11 +205,64 @@ data class IrCodeset(
         if (alias != null) {
             buttonEncoders[alias]?.let { return it() }
         }
-        // Fallback: if caller requests POWER on LED/Camera/CCTV, map gracefully to ON/SHUTTER/MENU
-        if (key == "POWER") {
-            buttonEncoders["ON"]?.let { return it() }
-            buttonEncoders["SHUTTER"]?.let { return it() }
-            buttonEncoders["MENU"]?.let { return it() }
+        // Smart fallbacks for captured Flipper-IRDB / SmartIR button naming variations
+        when (key) {
+            "POWER" -> {
+                listOf("POWER_ON", "ON", "POWER_OFF", "OFF")
+                    .forEach { buttonEncoders[it]?.let { enc -> return enc() } }
+                buttonEncoders.entries.firstOrNull { (k, _) ->
+                    k.contains("POWER") || k.contains("PWR") || k.contains("ON_OFF") || k.contains("OFF_ON") || k.contains("STANDBY")
+                }?.let { return it.value() }
+                val catFallbacks = when (category) {
+                    IrCategory.TV -> emptyList()
+                    IrCategory.AC -> listOf("COOL", "COOL_24", "HEAT_24", "TEMP_UP")
+                    IrCategory.CAMERA -> listOf("SHUTTER", "SHUTTER_2S", "RECORD", "VIDEO_REC")
+                    IrCategory.FAN -> listOf("SPEED", "SPEED_1", "SPEED_UP", "START", "SWING", "MODE", "VENTILATEUR", "VITESSE")
+                    IrCategory.VACUUM -> listOf("CLEAN", "START", "AUTO", "HOME")
+                    IrCategory.MEDIA -> listOf("MENU", "PLAY", "OK")
+                    else -> listOf("COOL", "SHUTTER", "SPEED", "SPEED_1", "START", "CLEAN", "AUTO", "PLAY")
+                }
+                catFallbacks.forEach { buttonEncoders[it]?.let { enc -> return enc() } }
+                if (category != IrCategory.TV) {
+                    buttonEncoders.values.firstOrNull()?.let { return it() }
+                }
+            }
+            "POWER_ON", "ON" -> {
+                listOf("POWER", "COOL", "SPEED_1", "SPEED", "POWER_OFF")
+                    .forEach { buttonEncoders[it]?.let { enc -> return enc() } }
+            }
+            "POWER_OFF", "OFF" -> {
+                listOf("POWER", "STOP", "POWER_ON")
+                    .forEach { buttonEncoders[it]?.let { enc -> return enc() } }
+            }
+            "COOL_18", "COOL_20", "COOL_22", "COOL_24", "COOL_26" -> {
+                listOf("COOL", "POWER_ON", "POWER", "TEMP_DOWN", "TEMP_UP")
+                    .forEach { buttonEncoders[it]?.let { enc -> return enc() } }
+            }
+            "HEAT_24" -> {
+                listOf("HEAT", "TEMP_UP", "POWER_ON", "POWER")
+                    .forEach { buttonEncoders[it]?.let { enc -> return enc() } }
+            }
+            "FAN_ONLY", "AUTO_MODE" -> {
+                listOf("AUTO", "SPEED", "MODE", "POWER_ON")
+                    .forEach { buttonEncoders[it]?.let { enc -> return enc() } }
+            }
+            "SPEED" -> {
+                listOf("SPEED_UP", "SPEED_1", "SPEED_2", "SPEED_3", "FAN_HIGH")
+                    .forEach { buttonEncoders[it]?.let { enc -> return enc() } }
+            }
+            "SHUTTER" -> {
+                listOf("SHUTTER_2S", "RECORD", "VIDEO_REC", "POWER", "OK")
+                    .forEach { buttonEncoders[it]?.let { enc -> return enc() } }
+            }
+            "VIDEO_REC", "RECORD" -> {
+                listOf("RECORD", "VIDEO_REC", "SHUTTER", "PLAY")
+                    .forEach { buttonEncoders[it]?.let { enc -> return enc() } }
+            }
+            "SOURCE", "INPUT" -> {
+                listOf("SOURCE", "INPUT", "HDMI_1", "HDMI")
+                    .forEach { buttonEncoders[it]?.let { enc -> return enc() } }
+            }
         }
         return null
     }
@@ -219,12 +282,14 @@ data class IrCodeset(
             "CH+" to "CH_UP",
             "CH-" to "CH_DOWN",
             "SOURCE" to "INPUT",
+            "INPUT" to "SOURCE",
             "HDMI" to "HDMI_1",
             "ENTER" to "OK",
             "SELECT" to "OK",
             "RETURN" to "BACK",
             "ESC" to "BACK",
             "GUIDE" to "EPG",
+            "EPG" to "GUIDE",
             "0" to "NUM_0",
             "1" to "NUM_1",
             "2" to "NUM_2",
@@ -241,7 +306,8 @@ data class IrCodeset(
             "PHOTO" to "SHUTTER",
             "SHOOT" to "SHUTTER",
             "RECORD" to "VIDEO_REC",
-            "REC" to "VIDEO_REC",
+            "VIDEO_REC" to "RECORD",
+            "REC" to "RECORD",
             "BRIGHT+" to "BRIGHT_UP",
             "BRIGHT-" to "BRIGHT_DOWN",
             "PLAY_PAUSE" to "PLAY",

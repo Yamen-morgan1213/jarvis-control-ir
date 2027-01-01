@@ -3,7 +3,7 @@ import type { CommandResult, IrDevicePoolDO } from "./pool-do";
 
 const SERVER_INFO = {
   name: "jarvis-control-ir",
-  version: "1.2.0",
+  version: "2.0.0",
 };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-03-26", "2024-11-05"];
@@ -39,14 +39,18 @@ const CATEGORY_ENUM = [
   "all",
   "tv",
   "ac",
+  "fan",
   "camera",
   "cctv",
   "receiver",
-  "fan",
+  "media",
+  "dvd",
   "projector",
   "audio",
   "led",
-  "media",
+  "purifier",
+  "vacuum",
+  "heater",
   "appliance",
   "raw",
 ];
@@ -66,18 +70,18 @@ export const MCP_TOOLS = [
   {
     name: "ir_list_catalog",
     description:
-      "List all 12 supported IR device categories (TV, AC, DSLR/Mirrorless Camera, Security CCTV/PTZ/DVR, Satellite Receiver, Fan/Cooler, Projector, Soundbar/Audio, RGB LED/Lamps, DVD/TV Box/Console, Smart Home/Vacuums/Curtains/Car/HDMI, Raw IR Forge), Egypt/MENA-prioritized brands, and available buttons.",
+      "Search the full 6,000+ hardware IR database (1,670+ global & Egypt/MENA brands — old & new, including White Whale, Fresh, Tornado, Unionaire, Carrier, Canon, Nikon, Hikvision, etc.) across all 16 categories (every Oppo IR Remote category PLUS DSLR Cameras, Security CCTV/PTZ, Curtains, Car Audio, KVM & Raw Protocol Forge).",
     inputSchema: {
       type: "object",
       properties: {
         category: {
           type: "string",
           enum: CATEGORY_ENUM,
-          description: "Optional category filter. Omit or use 'all' to list all 12 categories.",
+          description: "Optional category filter. Omit or use 'all' to list all 16 categories.",
         },
         query: {
           type: "string",
-          description: "Optional brand search query (e.g. 'Tornado', 'Carrier', 'Canon', 'Hikvision', 'Roomba', 'beIN').",
+          description: "Optional brand search query across all 1,670+ brands (e.g. 'White Whale', 'Tornado', 'Carrier', 'Canon', 'Hikvision', 'Roomba', 'beIN').",
         },
         device: DEVICE_PARAM,
       },
@@ -93,7 +97,7 @@ export const MCP_TOOLS = [
       properties: {
         remote_name: {
           type: "string",
-          description: "Saved remote name (case-insensitive exact or partial match, e.g. 'Living Room TV', 'Bedroom AC', 'Canon Camera').",
+          description: "Saved remote name (case-insensitive exact or partial match, e.g. 'Living Room TV', 'White Whale Fan', 'Bedroom AC', 'Canon Camera').",
         },
         button: {
           type: "string",
@@ -128,7 +132,7 @@ export const MCP_TOOLS = [
   {
     name: "ir_send_brand",
     description:
-      "Transmit directly by category + brand even before saving a remote (e.g. 'turn off Samsung TV', 'turn on Fresh Fan', 'trigger Canon shutter'). Set auto_save=true or save_as to immediately save the working remote into the app automatically.",
+      "Transmit directly by category + brand across 1,670+ global & Egypt/MENA brands even before saving a remote (e.g. 'turn on White Whale fan', 'turn off Samsung TV', 'trigger Canon shutter'). Set auto_save=true or save_as to immediately save the working remote into the app automatically.",
     inputSchema: {
       type: "object",
       required: ["category", "brand"],
@@ -136,11 +140,11 @@ export const MCP_TOOLS = [
         category: {
           type: "string",
           enum: CATEGORY_ENUM,
-          description: "Device category (all, tv, ac, camera, cctv, receiver, fan, projector, audio, led, media, appliance).",
+          description: "Device category (all, tv, ac, fan, camera, cctv, receiver, media, dvd, projector, audio, led, purifier, vacuum, heater, appliance).",
         },
         brand: {
           type: "string",
-          description: "Brand name (e.g. 'Samsung', 'LG', 'Tornado', 'Fresh', 'Carrier', 'Canon', 'Nikon', 'Sony', 'Hikvision', 'beIN', 'Roomba').",
+          description: "Brand name (e.g. 'White Whale', 'Fresh', 'Tornado', 'Samsung', 'LG', 'Carrier', 'Canon', 'Nikon', 'Sony', 'Hikvision', 'beIN', 'Roomba').",
         },
         button: {
           type: "string",
@@ -149,7 +153,7 @@ export const MCP_TOOLS = [
         codeset_index: {
           type: "integer",
           minimum: 0,
-          maximum: 20,
+          maximum: 80,
           description: "0-based codeset index for brands with multiple IR protocols/variants (default 0). Increment if variant 0 didn't respond.",
         },
         repeat: {
@@ -184,22 +188,26 @@ export const MCP_TOOLS = [
   {
     name: "ir_sweep_start",
     description:
-      "Start the live video-style 'I Don't Know the Brand' auto-sweep on the phone with strictly isolated categories (Fan sweep NEVER fires TV codes!). Opens a video-timeline scrubber on the phone with Prev/Next/Replay and 1-tap Auto-Save. Use ir_sweep_status (includes recentHistory) and ir_sweep_control (pause, prev, next, jump, replay, verify, lock_and_save) to rewind, verify, and auto-save by voice!",
+      "Start the exhaustive video-style 'I Don't Know the Brand' auto-sweep across 4,000+ unique real hardware IR signals (all old & new brands + Egypt OEM fan chips + Flipper Universal banks) with strictly isolated categories (Fan sweep NEVER triggers TVs!). Optionally pass 'brand' (e.g. brand='White Whale') to sweep all hardware variants for that brand. Use ir_sweep_status (includes recentHistory) and ir_sweep_control (pause, prev, next, jump, replay, verify, lock_and_save) to rewind, verify, and auto-save by voice!",
     inputSchema: {
       type: "object",
       properties: {
         category: {
           type: "string",
-          enum: ["all", "tv", "ac", "camera", "cctv", "receiver", "fan", "projector", "audio", "led", "media", "appliance"],
-          description: "Category to sweep (use specific category like 'tv' or 'fan' when known to avoid triggering nearby devices; use 'all' only when device type is unknown).",
+          enum: ["all", "tv", "ac", "fan", "camera", "cctv", "receiver", "media", "dvd", "projector", "audio", "led", "purifier", "vacuum", "heater", "appliance"],
+          description: "Category to sweep (use specific category like 'tv' or 'fan' when known; use 'all' to sweep EVERYTHING across all 15 categories).",
+        },
+        brand: {
+          type: "string",
+          description: "Optional brand filter (e.g. 'White Whale', 'Samsung', 'Fresh') to sweep all real hardware & OEM codesets for that specific brand.",
         },
         deep_scan: {
           type: "boolean",
-          description: "Include universal generic China/OEM TV boards during TV or 'all' sweeps (default true; ignored for Fans/AC/Cameras to guarantee zero TV interference).",
+          description: "Include universal generic China/OEM TV boards during TV or 'all' sweeps (default true; strictly isolated from Fans to guarantee zero TV interference).",
         },
         remote_name: {
           type: "string",
-          description: "Optional default name to auto-save once locked (e.g. 'Living Room TV').",
+          description: "Optional default name to auto-save once locked (e.g. 'White Whale Fan', 'Living Room TV').",
         },
         room: {
           type: "string",
@@ -279,13 +287,13 @@ export const MCP_TOOLS = [
   {
     name: "ir_send_raw",
     description:
-      "Transmit ANY unlisted IR signal on Earth using (1) protocol forge (20 protocols incl. nec, necx, samsung32, sony12/15/20, rc5, rc6, rca, panasonic, jvc, sharp15, lg28, dish, canon, nikon, pentax, apple, roomba, fan12), (2) pronto_hex, OR (3) carrier_hz + pattern_us. Optionally save it permanently as a custom button inside the app.",
+      "Transmit ANY unlisted IR signal on Earth using (1) protocol forge (25 protocols incl. nec, necx, nec42, samsung32, sony12/15/20, rc5, rc5x, rc6, rca, panasonic, pioneer, mitsubishi, jvc, sharp15, lg28, dish, canon, nikon, pentax, apple, roomba, fan12), (2) pronto_hex, OR (3) carrier_hz + pattern_us. Optionally save it permanently as a custom button inside the app.",
     inputSchema: {
       type: "object",
       properties: {
         protocol: {
           type: "string",
-          enum: ["nec", "necx", "samsung32", "sony12", "sony15", "sony20", "rc5", "rc6", "rca", "panasonic", "jvc", "sharp15", "lg28", "dish", "canon", "nikon", "pentax", "apple", "roomba", "fan12"],
+          enum: ["nec", "necx", "nec42", "samsung32", "sony12", "sony15", "sony20", "rc5", "rc5x", "rc6", "rca", "panasonic", "pioneer", "mitsubishi", "jvc", "sharp15", "lg28", "dish", "canon", "nikon", "pentax", "apple", "roomba", "fan12"],
           description: "Dynamic Protocol Forge: synthesize a real IR bit-frame directly on the phone.",
         },
         hex: {
@@ -514,6 +522,7 @@ async function dispatchToolCall(
 
     case "ir_sweep_start": {
       const category = asString(args.category)?.toLowerCase() ?? "all";
+      const brand = asString(args.brand);
       const deepScan = typeof args.deep_scan === "boolean" ? args.deep_scan : true;
       const remoteName = asString(args.remote_name);
       const room = asString(args.room);
@@ -523,6 +532,7 @@ async function dispatchToolCall(
         action: "sweep_start",
         payloadJson: JSON.stringify({
           category,
+          brand: brand ?? null,
           deep_scan: deepScan,
           remote_name: remoteName ?? null,
           room: room ?? null,
@@ -543,7 +553,7 @@ async function dispatchToolCall(
         );
       }
       const steps = asInt(args.steps, 1, 1, 15);
-      const index = asInt(args.index, 0, 0, 1000);
+      const index = asInt(args.index, 0, 0, 5000);
       const button = asString(args.button);
       const remoteName = asString(args.remote_name);
       const room = asString(args.room);

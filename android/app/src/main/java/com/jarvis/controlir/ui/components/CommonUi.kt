@@ -24,10 +24,14 @@ import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.DevicesOther
+import androidx.compose.material.icons.rounded.FilterDrama
 import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Tv
@@ -63,14 +67,18 @@ import kotlinx.coroutines.launch
 fun categoryIcon(category: IrCategory): ImageVector = when (category) {
     IrCategory.TV -> Icons.Rounded.Tv
     IrCategory.AC -> Icons.Rounded.AcUnit
+    IrCategory.FAN -> Icons.Rounded.Air
     IrCategory.CAMERA -> Icons.Rounded.CameraAlt
     IrCategory.CCTV -> Icons.Rounded.Security
-    IrCategory.FAN -> Icons.Rounded.Air
-    IrCategory.PROJECTOR -> Icons.Rounded.Videocam
     IrCategory.RECEIVER -> Icons.Rounded.Router
+    IrCategory.MEDIA -> Icons.Rounded.SmartDisplay
+    IrCategory.DVD -> Icons.Rounded.Album
+    IrCategory.PROJECTOR -> Icons.Rounded.Videocam
     IrCategory.AUDIO -> Icons.Rounded.Speaker
     IrCategory.LED -> Icons.Rounded.Lightbulb
-    IrCategory.MEDIA -> Icons.Rounded.Album
+    IrCategory.PURIFIER -> Icons.Rounded.FilterDrama
+    IrCategory.VACUUM -> Icons.Rounded.CleaningServices
+    IrCategory.HEATER -> Icons.Rounded.LocalFireDepartment
     IrCategory.APPLIANCE -> Icons.Rounded.DevicesOther
     IrCategory.RAW -> Icons.Rounded.Tune
 }
@@ -81,14 +89,18 @@ fun categoryAccentColor(category: IrCategory): Color {
     return when (category) {
         IrCategory.TV -> c.accent
         IrCategory.AC -> Color(0xFF0EA5E9)
+        IrCategory.FAN -> Color(0xFF14B8A6)
         IrCategory.CAMERA -> Color(0xFF8B5CF6)
         IrCategory.CCTV -> Color(0xFFEF4444)
-        IrCategory.FAN -> Color(0xFF14B8A6)
-        IrCategory.PROJECTOR -> Color(0xFFF97316)
         IrCategory.RECEIVER -> Color(0xFF2563EB)
+        IrCategory.MEDIA -> Color(0xFF6366F1)
+        IrCategory.DVD -> Color(0xFF7C3AED)
+        IrCategory.PROJECTOR -> Color(0xFFF97316)
         IrCategory.AUDIO -> Color(0xFFEC4899)
         IrCategory.LED -> Color(0xFFEAB308)
-        IrCategory.MEDIA -> Color(0xFF6366F1)
+        IrCategory.PURIFIER -> Color(0xFF06B6D4)
+        IrCategory.VACUUM -> Color(0xFF10B981)
+        IrCategory.HEATER -> Color(0xFFEA580C)
         IrCategory.APPLIANCE -> Color(0xFF059669)
         IrCategory.RAW -> c.success
     }

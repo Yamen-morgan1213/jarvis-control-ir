@@ -139,12 +139,13 @@ class SweepController(
     }
 
     fun start(
-        category: IrCategory?, // null = MEGA ALL-DEVICE SWEEP across all categories!
+        category: IrCategory?, // null = MEGA ALL-DEVICE SWEEP across all 15 categories!
         suggestedRemoteName: String? = null,
         suggestedRoom: String = "Living Room",
         paceMs: Long = 1500L,
         deepScan: Boolean = true,
-        triggeredByMcp: Boolean = false
+        triggeredByMcp: Boolean = false,
+        brandFilter: String? = null
     ): Result<SweepState> {
         if (!hardware.hasIrEmitter()) {
             val err = "No built-in IR emitter detected on this device (hasIrEmitter == false)."
@@ -162,7 +163,7 @@ class SweepController(
         val codesets = if (category == null) {
             IrCatalog.megaSweepAllCodesets(includeDeepScan = deepScan)
         } else {
-            IrCatalog.codesetsForCategory(category, includeDeepScan = deepScan)
+            IrCatalog.sweepCodesetsForCategory(category, brandFilter = brandFilter, includeDeepScan = deepScan)
         }
         if (codesets.isEmpty()) {
             return Result.failure(IllegalArgumentException("No sweepable codesets available."))
@@ -177,7 +178,8 @@ class SweepController(
             category = category ?: codesets[0].category,
             isAllCategoriesMode = category == null,
             deepScanEnabled = deepScan,
-            suggestedRemoteName = suggestedRemoteName?.takeIf { it.isNotBlank() },
+            suggestedRemoteName = suggestedRemoteName?.takeIf { it.isNotBlank() }
+                ?: brandFilter?.takeIf { it.isNotBlank() }?.let { "$it ${category?.shortName ?: ""}".trim() },
             suggestedRoom = suggestedRoom.ifBlank { "Living Room" },
             paceMs = clampedPace,
             currentIndex = 0,

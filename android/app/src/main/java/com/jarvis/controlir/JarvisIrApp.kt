@@ -8,6 +8,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import com.jarvis.controlir.data.AppSettings
 import com.jarvis.controlir.data.RemoteRepository
+import com.jarvis.controlir.ir.IrAssetDatabase
 import com.jarvis.controlir.ir.IrHardwareEngine
 import com.jarvis.controlir.ir.SweepController
 import com.jarvis.controlir.service.IrKeepaliveService
@@ -56,6 +57,7 @@ class JarvisIrApp : Application() {
         super.onCreate()
         instance = this
 
+        IrAssetDatabase.init(this)
         settings = AppSettings(this)
         hardware = IrHardwareEngine(this)
         repository = RemoteRepository(this) {

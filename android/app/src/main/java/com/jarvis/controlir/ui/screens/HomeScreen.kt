@@ -136,7 +136,7 @@ fun HomeScreen(
                             color = c.ink
                         )
                         Text(
-                            text = "Ultimate · ${IrCatalog.allCodesets.size}+ IR profiles · All 12 categories",
+                            text = "${IrCatalog.totalCodesetCount()}+ Real IR Remotes · ${IrCatalog.totalBrandCount()}+ Brands · 16 Categories",
                             style = MaterialTheme.typography.bodyMedium,
                             color = c.muted
                         )
@@ -245,7 +245,7 @@ fun HomeScreen(
                                 color = c.ink
                             )
                             Text(
-                                text = "Fires ALL IR protocols & Egypt brands automatically — tap IT REACTED! to detect & unlock full control.",
+                                text = "Sweeps ${IrCatalog.totalUniqueSweepCount()}+ real IR codes across all 15 categories (old & new brands) — tap IT REACTED! to auto-save.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = c.muted
                             )
@@ -299,16 +299,16 @@ fun HomeScreen(
                 }
             }
 
-            // ALL 12 HARDWARE IR CATEGORIES — RIGHT ON HOME SCREEN (NOTHING HIDDEN!)
+            // ALL 16 HARDWARE IR CATEGORIES — RIGHT ON HOME SCREEN (OPPO + HIDDEN!)
             item(span = { GridItemSpan(2) }) {
                 Column(modifier = Modifier.padding(top = if (remotes.isNotEmpty()) 6.dp else 2.dp)) {
                     Text(
-                        text = "All IR Hardware Categories (Nothing Hidden)",
+                        text = "All 16 IR Categories (Oppo + Hidden)",
                         style = MaterialTheme.typography.titleMedium,
                         color = c.ink
                     )
                     Text(
-                        text = "Tap any category — including DSLR Cameras & Security CCTV — to pair or auto-sweep",
+                        text = "Every Oppo IR Remote device PLUS DSLR Cameras, CCTV, Curtains, Car Audio & Raw Forge",
                         style = MaterialTheme.typography.bodyMedium,
                         color = c.muted
                     )
@@ -320,7 +320,7 @@ fun HomeScreen(
                     if (cat == IrCategory.RAW) 0 else IrCatalog.brandsForCategory(cat).size
                 }
                 val profileCount = remember(cat) {
-                    if (cat == IrCategory.RAW) 0 else IrCatalog.codesetsForCategory(cat).size
+                    if (cat == IrCategory.RAW) 0 else IrCatalog.codesetCountForCategory(cat)
                 }
                 ColorOsCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -344,9 +344,9 @@ fun HomeScreen(
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = if (cat == IrCategory.RAW) {
-                            "Pronto Hex · Protocol Forge"
+                            "25-Protocol Forge · Pronto Hex"
                         } else {
-                            "$brandCount brands · $profileCount profiles"
+                            "$brandCount brands · $profileCount codes"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = c.muted,

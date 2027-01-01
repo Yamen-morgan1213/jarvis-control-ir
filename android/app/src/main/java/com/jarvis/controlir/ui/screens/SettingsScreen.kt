@@ -302,7 +302,7 @@ fun SettingsScreen(
                 color = c.muted
             )
             Text(
-                text = "Offline Codesets Loaded: ${IrCatalog.allCodesets.size} profiles + ${IrCatalog.deepScanUniversalCodesets.size} Deep Scan boards across all 12 categories",
+                text = "Offline IR Database: ${IrCatalog.totalCodesetCount()}+ real profiles (${IrCatalog.totalUniqueSweepCount()}+ unique sweep signals) across ${IrCatalog.totalBrandCount()}+ brands & all 16 categories",
                 style = MaterialTheme.typography.bodyMedium,
                 color = c.muted
             )

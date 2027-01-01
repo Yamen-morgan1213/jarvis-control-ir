@@ -593,8 +593,192 @@ object IrProtocols {
     }
 
     /**
+     * Flipper-style 16-bit address + 16-bit command NECext (LSB-first per byte, 38 kHz + repeat burst).
+     */
+    fun necExt16(address16: Int, command16: Int): IrSignal {
+        return necBytes(
+            address16 and 0xFF,
+            (address16 ushr 8) and 0xFF,
+            command16 and 0xFF,
+            (command16 ushr 8) and 0xFF,
+            "NECext"
+        )
+    }
+
+    /**
+     * 42-bit NEC / Aiwa protocol (38 kHz, 13-bit addr + ~13-bit addr + 8-bit cmd + ~8-bit cmd).
+     */
+    fun nec42(address13: Int, command8: Int): IrSignal {
+        val a = address13 and 0x1FFF
+        val na = a.inv() and 0x1FFF
+        val c = command8 and 0xFF
+        val nc = c.inv() and 0xFF
+        val bits42 = a.toLong() or
+            (na.toLong() shl 13) or
+            (c.toLong() shl 26) or
+            (nc.toLong() shl 34)
+        return nec42Raw(bits42, "NEC42")
+    }
+
+    /**
+     * 42-bit Extended NEC (26-bit addr + 16-bit cmd, LSB-first).
+     */
+    fun nec42Ext(address26: Int, command16: Int): IrSignal {
+        val bits42 = (address26.toLong() and 0x3FFFFFFL) or ((command16.toLong() and 0xFFFFL) shl 26)
+        return nec42Raw(bits42, "NEC42ext")
+    }
+
+    private fun nec42Raw(bits42: Long, label: String): IrSignal {
+        val out = IntArray(2 + 42 * 2 + 2 + 4)
+        var idx = 0
+        out[idx++] = 9000
+        out[idx++] = 4500
+        for (bit in 0 until 42) {
+            out[idx++] = 562
+            out[idx++] = if (((bits42 ushr bit) and 1L) == 1L) 1687 else 562
+        }
+        out[idx++] = 562
+        out[idx++] = 40500
+        out[idx++] = 9000
+        out[idx++] = 2250
+        out[idx++] = 562
+        out[idx] = 40000
+        return IrSignal(38000, out, label)
+    }
+
+    /**
+     * Kaseikyo 48-bit from exact 6 bytes (36.7 kHz, 2 frames matching Flipper-IRDB bit-for-bit).
+     */
+    fun kaseikyo48(bytes6: IntArray): IrSignal {
+        val out = IntArray((2 + 48 * 2 + 2) * 2)
+        var idx = 0
+        repeat(2) {
+            out[idx++] = 3500
+            out[idx++] = 1750
+            for (bIdx in 0 until 6) {
+                val byte = bytes6.getOrElse(bIdx) { 0 } and 0xFF
+                for (bit in 0 until 8) {
+                    out[idx++] = 435
+                    out[idx++] = if (((byte ushr bit) and 1) == 1) 1305 else 435
+                }
+            }
+            out[idx++] = 435
+            out[idx++] = 74000
+        }
+        return IrSignal(36700, out, "KASEIKYO")
+    }
+
+    /**
+     * Pioneer 32-bit protocol (40 kHz, 8500/4225 leader, 528/528='0', 528/1584='1', 2 frames).
+     */
+    fun pioneer(address: Int, command: Int): IrSignal {
+        val a = address and 0xFF
+        val c = command and 0xFF
+        val bytes = intArrayOf(a, a.inv() and 0xFF, c, c.inv() and 0xFF)
+        val out = IntArray((2 + 32 * 2 + 2) * 2)
+        var idx = 0
+        repeat(2) {
+            out[idx++] = 8500
+            out[idx++] = 4225
+            for (byte in bytes) {
+                for (bit in 0 until 8) {
+                    out[idx++] = 528
+                    out[idx++] = if (((byte ushr bit) and 1) == 1) 1584 else 528
+                }
+            }
+            out[idx++] = 528
+            out[idx++] = 26000
+        }
+        return IrSignal(40000, out, "PIONEER")
+    }
+
+    /**
+     * Mitsubishi 16-bit protocol (38 kHz, no leader, 8-bit addr + 8-bit cmd LSB-first, 3 frames).
+     */
+    fun mitsubishi16(address: Int, command: Int): IrSignal {
+        val word = (address and 0xFF) or ((command and 0xFF) shl 8)
+        val out = IntArray((16 * 2 + 2) * 3)
+        var idx = 0
+        repeat(3) {
+            for (bit in 0 until 16) {
+                out[idx++] = 300
+                out[idx++] = if (((word ushr bit) and 1) == 1) 2100 else 900
+            }
+            out[idx++] = 300
+            out[idx++] = 28000
+        }
+        return IrSignal(38000, out, "MITSUBISHI")
+    }
+
+    /**
+     * Fast zero-regex decoder for compact signal specs stored in assets/irdb/cat_*.json.gz:
+     *   - Parsed: "p:<proto>:<arg1Hex>[:<arg2Hex>]"
+     *   - Raw:    "r:<freqHz>:<p0>,<p1>,..."
+     */
+    fun decodeCompactSignal(spec: String): IrSignal? {
+        if (spec.length < 4) return null
+        return try {
+            when {
+                spec.startsWith("p:") -> {
+                    val parts = spec.split(':')
+                    if (parts.size < 3) return null
+                    when (parts[1]) {
+                        "nec" -> nec(parts[2].toInt(16), parts.getOrNull(3)?.toInt(16) ?: 0)
+                        "necext" -> necExt16(parts[2].toInt(16), parts.getOrNull(3)?.toInt(16) ?: 0)
+                        "nec42" -> nec42(parts[2].toInt(16), parts.getOrNull(3)?.toInt(16) ?: 0)
+                        "nec42ext" -> nec42Ext(parts[2].toInt(16), parts.getOrNull(3)?.toInt(16) ?: 0)
+                        "samsung" -> {
+                            val a16 = parts[2].toInt(16)
+                            samsung32((a16 ushr 8) and 0xFF, a16 and 0xFF, parts.getOrNull(3)?.toInt(16) ?: 0)
+                        }
+                        "sirc12" -> sonySirc12(parts[2].toInt(16), parts.getOrNull(3)?.toInt(16) ?: 0)
+                        "sirc15" -> sonySirc15(parts[2].toInt(16), parts.getOrNull(3)?.toInt(16) ?: 0)
+                        "sirc20" -> {
+                            val a13 = parts[2].toInt(16)
+                            sonySirc20(a13 and 0x1F, (a13 ushr 5) and 0xFF, parts.getOrNull(3)?.toInt(16) ?: 0)
+                        }
+                        "rc5", "rc5x" -> rc5(parts[2].toInt(16), parts.getOrNull(3)?.toInt(16) ?: 0)
+                        "rc6" -> rc6(parts[2].toInt(16), parts.getOrNull(3)?.toInt(16) ?: 0)
+                        "kaseikyo48" -> {
+                            val hex = parts[2]
+                            if (hex.length < 12) return null
+                            val b = IntArray(6) { i -> hex.substring(i * 2, i * 2 + 2).toInt(16) }
+                            kaseikyo48(b)
+                        }
+                        "jvc" -> jvc(parts[2].toInt(16), parts.getOrNull(3)?.toInt(16) ?: 0)
+                        "rca" -> rca(parts[2].toInt(16), parts.getOrNull(3)?.toInt(16) ?: 0)
+                        "pioneer" -> pioneer(parts[2].toInt(16), parts.getOrNull(3)?.toInt(16) ?: 0)
+                        "sharp" -> sharp15(parts[2].toInt(16), parts.getOrNull(3)?.toInt(16) ?: 0)
+                        "dish" -> dish16(parts.getOrNull(3)?.toInt(16) ?: 0, parts[2].toInt(16))
+                        "mitsubishi" -> mitsubishi16(parts[2].toInt(16), parts.getOrNull(3)?.toInt(16) ?: 0)
+                        "fan12" -> fan12Bit(parts[2].toInt(16))
+                        else -> null
+                    }
+                }
+                spec.startsWith("r:") -> {
+                    val firstColon = 1
+                    val secondColon = spec.indexOf(':', startIndex = 2)
+                    if (secondColon < 0) return null
+                    val freq = spec.substring(firstColon + 1, secondColon).toInt().coerceIn(20000, 60000)
+                    val csv = spec.substring(secondColon + 1)
+                    if (csv.isEmpty()) return null
+                    val rawTokens = csv.split(',')
+                    val len = if (rawTokens.size % 2 == 0) rawTokens.size else rawTokens.size + 1
+                    val arr = IntArray(len) { i ->
+                        if (i < rawTokens.size) rawTokens[i].toInt().coerceIn(50, 150_000) else 40000
+                    }
+                    IrSignal(freq, arr, "RAW_IRDB")
+                }
+                else -> null
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /**
      * Dynamic Protocol Synthesizer: lets Gemini MCP or Raw IR Lab forge ANY protocol frame on the fly
-     * for completely unlisted hardware (20 protocols).
+     * for completely unlisted hardware (25 protocols).
      */
     fun synthesize(
         protocol: String,
@@ -605,17 +789,20 @@ object IrProtocols {
     ): Result<IrSignal> {
         return when (protocol.trim().lowercase()) {
             "nec" -> Result.success(if (hexValue != null) necMsb32(hexValue) else nec(address, command))
-            "necx", "nec_ext" -> Result.success(if (hexValue != null) necMsb32(hexValue, "NECx") else necExt(address, subAddress, command))
+            "necx", "nec_ext", "necext" -> Result.success(if (hexValue != null) necMsb32(hexValue, "NECx") else necExt(address, subAddress, command))
+            "nec42", "aiwa" -> Result.success(nec42(address, command))
             "samsung", "samsung32" -> Result.success(if (hexValue != null) samsungMsb32(hexValue) else samsung32(address, subAddress, command))
             "sony", "sony12", "sirc12" -> Result.success(if (hexValue != null) sonyMsb(hexValue, 12) else sonySirc12(address, command))
             "sony15", "sirc15" -> Result.success(if (hexValue != null) sonyMsb(hexValue, 15) else sonySirc15(address, command))
             "sony20", "sirc20" -> Result.success(if (hexValue != null) sonyMsb(hexValue, 20) else sonySirc20(address, subAddress, command))
-            "rc5" -> Result.success(rc5(address, command))
-            "rc6" -> Result.success(rc6(address, command))
+            "rc5", "rc5x" -> Result.success(rc5(address, command))
+            "rc6", "mce" -> Result.success(rc6(address, command))
             "rca", "tcl_rca" -> Result.success(rca(address, command))
             "panasonic", "kaseikyo" -> Result.success(panasonicKaseikyo(address, subAddress, command))
+            "pioneer" -> Result.success(pioneer(address, command))
+            "mitsubishi" -> Result.success(mitsubishi16(address, command))
             "jvc" -> Result.success(jvc(address, command))
-            "sharp", "sharp15" -> Result.success(sharp15(address, command))
+            "sharp", "sharp15", "denon" -> Result.success(sharp15(address, command))
             "lg28" -> Result.success(lg28(hexValue ?: (((address and 0xFFFF).toLong() shl 12) or (command and 0xFFF).toLong())))
             "dish" -> Result.success(dish16(command, address))
             "canon", "canon_rc6" -> Result.success(canonRc(delay2s = command != 0))
@@ -626,7 +813,7 @@ object IrProtocols {
             "fan12", "fan_12bit" -> Result.success(fan12Bit(hexValue?.toInt() ?: command))
             else -> Result.failure(
                 IllegalArgumentException(
-                    "Unsupported protocol '$protocol'. Supported: nec, necx, samsung32, sony12, sony15, sony20, rc5, rc6, rca, panasonic, jvc, sharp15, lg28, dish, canon, nikon, pentax, apple, roomba, fan12."
+                    "Unsupported protocol '$protocol'. Supported: nec, necx, nec42, samsung32, sony12, sony15, sony20, rc5, rc5x, rc6, rca, panasonic, pioneer, mitsubishi, jvc, sharp15, lg28, dish, canon, nikon, pentax, apple, roomba, fan12."
                 )
             )
         }

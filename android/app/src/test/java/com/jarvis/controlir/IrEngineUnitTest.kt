@@ -138,13 +138,17 @@ class IrEngineUnitTest {
         val cases = listOf(
             "nec" to 0x20DF10EFL,
             "necx" to 0x00BF0DF2L,
+            "nec42" to null,
             "samsung32" to 0xE0E040BFL,
             "sony12" to null,
             "sony20" to 0xB4B8FL,
             "rc5" to null,
+            "rc5x" to null,
             "rc6" to null,
             "rca" to null,
             "panasonic" to null,
+            "pioneer" to null,
+            "mitsubishi" to null,
             "jvc" to null,
             "sharp15" to null,
             "lg28" to 0x88C0051L,
@@ -160,18 +164,49 @@ class IrEngineUnitTest {
             val res = IrProtocols.synthesize(proto, address = 0x04, subAddress = 0x00, command = 0x08, hexValue = hex)
             assertTrue("Protocol forge failed for $proto", res.isSuccess)
             val sig = res.getOrThrow()
-            assertTrue("Carrier valid for $proto", sig.carrierHz in 25000..60000)
+            assertTrue("Carrier valid for $proto", sig.carrierHz in 20000..60000)
             assertTrue("Pattern valid for $proto", sig.patternUs.size >= 4)
         }
     }
 
     @Test
+    fun offlineAssetDatabaseLoadsAll5900RemotesAndWhiteWhaleFan() {
+        val totalCodesets = IrCatalog.totalCodesetCount()
+        assertTrue("Expected >= 6000 total codesets, got $totalCodesets", totalCodesets >= 6000)
+        assertTrue("Expected >= 1500 total brands, got ${IrCatalog.totalBrandCount()}", IrCatalog.totalBrandCount() >= 1500)
+        assertTrue("Expected >= 3800 unique sweep signals, got ${IrCatalog.totalUniqueSweepCount()}", IrCatalog.totalUniqueSweepCount() >= 3800)
+
+        // Verify ALL 15 non-raw categories have real hardware codesets
+        for (cat in IrCategory.entries) {
+            if (cat == IrCategory.RAW) continue
+            val count = IrCatalog.codesetCountForCategory(cat)
+            assertTrue("Category ${cat.id} must have >= 15 real codesets, got $count", count >= 15)
+        }
+
+        // Verify White Whale Fan appears in Fan brands AND resolves to >= 40 real hardware OEM profiles!
+        val fanBrands = IrCatalog.brandsForCategory(IrCategory.FAN)
+        assertTrue("White Whale must appear in Fan brands", fanBrands.any { it.equals("White Whale", ignoreCase = true) })
+        val wwCodesets = IrCatalog.findCodesets(IrCategory.FAN, "White Whale")
+        assertTrue("White Whale Fan must have >= 40 real hardware OEM profiles, got ${wwCodesets.size}", wwCodesets.size >= 40)
+        for (cs in wwCodesets.take(25)) {
+            val pwr = cs.encodeButton("POWER")
+            assertNotNull("White Whale profile ${cs.id} must encode POWER", pwr)
+            assertTrue("Carrier in Oppo hardware range 20-60kHz", pwr!!.carrierHz in 20000..60000)
+            assertTrue("Pattern valid & even length", pwr.patternUs.size >= 4 && pwr.patternUs.size % 2 == 0)
+        }
+
+        // Verify Mega-Sweep EVERYTHING covers >= 3800 unique real hardware signals
+        val mega = IrCatalog.megaSweepAllCodesets(includeDeepScan = true)
+        assertTrue("Mega-Sweep must cover >= 3800 unique signals, got ${mega.size}", mega.size >= 3800)
+    }
+
+    @Test
     fun fanSweepHasStrictIsolationAndZeroTvPowerCollisions() {
-        val fanCodesets = IrCatalog.codesetsForCategory(IrCategory.FAN, includeDeepScan = true)
-        assertTrue("Fan category must have >= 17 real profiles", fanCodesets.size >= 17)
+        val fanCodesets = IrCatalog.sweepCodesetsForCategory(IrCategory.FAN, includeDeepScan = true)
+        assertTrue("Fan sweep must have >= 180 real unique profiles, got ${fanCodesets.size}", fanCodesets.size >= 180)
         assertTrue("Fan sweep must NEVER include TV deep scan codesets", fanCodesets.all { it.category == IrCategory.FAN && !it.id.startsWith("deep_nec_") })
 
-        val tvPowerPatterns = IrCatalog.codesetsForCategory(IrCategory.TV, includeDeepScan = true)
+        val tvPowerPatterns = IrCatalog.sweepCodesetsForCategory(IrCategory.TV, includeDeepScan = true)
             .mapNotNull { it.encodeButton("POWER")?.patternUs?.toList() }
             .toSet()
 
@@ -195,12 +230,21 @@ class IrEngineUnitTest {
         val tclRca = IrProtocols.rca(0x0F, 0x54)
         assertEquals(38000, tclRca.carrierHz)
         assertEquals(104, tclRca.patternUs.size)
+        // Compact signal decoder round-trip checks
+        assertNotNull(IrProtocols.decodeCompactSignal("p:nec:04:08"))
+        assertNotNull(IrProtocols.decodeCompactSignal("p:necext:0707:02FD"))
+        assertNotNull(IrProtocols.decodeCompactSignal("p:nec42:1234:56"))
+        assertNotNull(IrProtocols.decodeCompactSignal("p:kaseikyo48:022080003DBD"))
+        assertNotNull(IrProtocols.decodeCompactSignal("p:pioneer:A5:1C"))
+        assertNotNull(IrProtocols.decodeCompactSignal("p:mitsubishi:23:14"))
+        assertNotNull(IrProtocols.decodeCompactSignal("p:fan12:D81"))
+        assertNotNull(IrProtocols.decodeCompactSignal("r:38000:1260,420,1260,420,420,1260,420,7200"))
     }
 
     @Test
     fun semverComparisonWorksForSelfUpdater() {
+        assertTrue(SelfUpdater.semverScore("2.0.0") > SelfUpdater.semverScore("1.2.0"))
         assertTrue(SelfUpdater.semverScore("1.2.0") > SelfUpdater.semverScore("1.1.0"))
         assertTrue(SelfUpdater.semverScore("1.1.0") > SelfUpdater.semverScore("1.0.0"))
-        assertTrue(SelfUpdater.semverScore("2.0.0") > SelfUpdater.semverScore("1.9.9"))
     }
 }

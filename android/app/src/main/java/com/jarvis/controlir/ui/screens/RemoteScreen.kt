@@ -228,10 +228,19 @@ fun RemoteScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             when (remote.category) {
-                IrCategory.AC -> AcRemoteContent(
-                    acState = remote.acState,
-                    onApplyAcState = onSendAcState
-                )
+                IrCategory.AC -> {
+                    if (activeCodeset?.hvacProtocol != null) {
+                        AcRemoteContent(
+                            acState = remote.acState,
+                            onApplyAcState = onSendAcState
+                        )
+                    } else {
+                        CompactGridRemoteContent(
+                            remote = remote,
+                            onSendButton = onSendButton
+                        )
+                    }
+                }
                 IrCategory.CAMERA -> CameraRemoteContent(
                     remote = remote,
                     onSendButton = onSendButton
@@ -245,11 +254,13 @@ fun RemoteScreen(
                     onSendButton = onSendButton,
                     onAddRawButton = onOpenRawLabForRemote
                 )
-                IrCategory.FAN, IrCategory.AUDIO, IrCategory.APPLIANCE -> CompactGridRemoteContent(
+                IrCategory.FAN, IrCategory.AUDIO, IrCategory.PURIFIER, IrCategory.VACUUM,
+                IrCategory.HEATER, IrCategory.APPLIANCE -> CompactGridRemoteContent(
                     remote = remote,
                     onSendButton = onSendButton
                 )
-                IrCategory.TV, IrCategory.RECEIVER, IrCategory.PROJECTOR, IrCategory.MEDIA, IrCategory.CCTV ->
+                IrCategory.TV, IrCategory.RECEIVER, IrCategory.PROJECTOR, IrCategory.MEDIA,
+                IrCategory.DVD, IrCategory.CCTV ->
                     FullMediaRemoteContent(
                         remote = remote,
                         onSendButton = onSendButton

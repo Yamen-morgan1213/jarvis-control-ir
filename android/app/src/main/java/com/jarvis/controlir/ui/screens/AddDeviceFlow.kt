@@ -64,7 +64,7 @@ import com.jarvis.controlir.ui.theme.LocalColorOs
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 
 /**
- * Step 1: Category Picker — ALL 12 IR hardware categories exposed with nothing hidden + Mega Sweep ALL.
+ * Step 1: Category Picker — ALL 16 IR hardware categories (Oppo + Hidden) + Mega Sweep EVERYTHING.
  */
 @Composable
 fun CategoryPickerScreen(
@@ -89,7 +89,7 @@ fun CategoryPickerScreen(
             }
             Column {
                 Text("Add IR Device", style = MaterialTheme.typography.titleLarge, color = c.ink)
-                Text("All 12 IR hardware categories · Zero hidden", style = MaterialTheme.typography.bodyMedium, color = c.muted)
+                Text("All 16 IR categories · ${IrCatalog.totalBrandCount()}+ brands · Zero hidden", style = MaterialTheme.typography.bodyMedium, color = c.muted)
             }
         }
 
@@ -109,15 +109,16 @@ fun CategoryPickerScreen(
                         IconBadge(Icons.Rounded.AutoFixHigh, c.accent, size = 46.dp, iconSize = 24.dp)
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Sweep ALL Devices (Any Brand / Any Type)", style = MaterialTheme.typography.titleMedium, color = c.ink)
-                            Text("Fires every IR category & deep OEM boards until it reacts!", style = MaterialTheme.typography.bodyMedium, color = c.muted)
+                            Text("Sweep EVERYTHING (Any Brand / Any Device)", style = MaterialTheme.typography.titleMedium, color = c.ink)
+                            Text("Fires ${IrCatalog.totalUniqueSweepCount()}+ unique hardware signals across all 15 categories until it reacts!", style = MaterialTheme.typography.bodyMedium, color = c.muted)
                         }
                         Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = c.accent)
                     }
                 }
             }
             items(IrCategory.entries) { cat ->
-                val count = if (cat == IrCategory.RAW) 0 else IrCatalog.brandsForCategory(cat).size
+                val count = remember(cat) { if (cat == IrCategory.RAW) 0 else IrCatalog.brandsForCategory(cat).size }
+                val codes = remember(cat) { if (cat == IrCategory.RAW) 0 else IrCatalog.codesetCountForCategory(cat) }
                 ColorOsCard(
                     onClick = { onSelectCategory(cat) },
                     padding = PaddingValues(16.dp)
@@ -127,7 +128,7 @@ fun CategoryPickerScreen(
                     Text(cat.displayName, style = MaterialTheme.typography.titleMedium, color = c.ink)
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = if (cat == IrCategory.RAW) "Pronto Hex & Protocol Forge" else "$count brands ready",
+                        text = if (cat == IrCategory.RAW) "25-Protocol Forge · Pronto Hex" else "$count brands · $codes codes",
                         style = MaterialTheme.typography.bodyMedium,
                         color = c.muted
                     )
@@ -138,13 +139,15 @@ fun CategoryPickerScreen(
 }
 
 /**
- * Step 2: Brand Picker with Egypt/MENA top brands first + prominent "I Don't Know the Brand — Auto Sweep".
+ * Step 2: Brand Picker across ALL global + Egypt/MENA brands (old & new) with fast O(1) scrolling
+ * + prominent "I Don't Know the Brand — Exhaustive Auto-Sweep".
  */
 @Composable
 fun BrandPickerScreen(
     category: IrCategory,
     onBack: () -> Unit,
     onStartAutoSweep: (IrCategory) -> Unit,
+    onStartBrandSweep: (IrCategory, String) -> Unit,
     onTestCodesetButton: (IrCodeset, String) -> Unit,
     onSaveRemote: (SavedRemote) -> Unit
 ) {
@@ -153,6 +156,7 @@ fun BrandPickerScreen(
     var selectedBrand by remember { mutableStateOf<String?>(null) }
 
     val allBrands = remember(category) { IrCatalog.brandsForCategory(category) }
+    val sweepCount = remember(category) { IrCatalog.sweepCountForCategory(category) }
     val filteredBrands = remember(allBrands, search) {
         val q = search.trim().lowercase()
         if (q.isEmpty()) allBrands else allBrands.filter { it.lowercase().contains(q) }
@@ -163,6 +167,7 @@ fun BrandPickerScreen(
             category = category,
             brand = selectedBrand!!,
             onBack = { selectedBrand = null },
+            onStartBrandSweep = { onStartBrandSweep(category, selectedBrand!!) },
             onTestButton = onTestCodesetButton,
             onSave = onSaveRemote
         )
@@ -185,7 +190,7 @@ fun BrandPickerScreen(
             }
             Column {
                 Text(category.displayName, style = MaterialTheme.typography.titleLarge, color = c.ink)
-                Text("Egypt / MENA top brands prioritized first", style = MaterialTheme.typography.bodyMedium, color = c.muted)
+                Text("${allBrands.size} global & Egypt brands (old + new) · $sweepCount unique signals", style = MaterialTheme.typography.bodyMedium, color = c.muted)
             }
         }
 
@@ -193,7 +198,7 @@ fun BrandPickerScreen(
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Prominent "I Don't Know the Brand — Auto Sweep" Hero Card
+            // Prominent "I Don't Know the Brand — Exhaustive Auto Sweep" Hero Card
             item {
                 ColorOsCard(
                     containerColor = c.accentSoft,
@@ -205,13 +210,13 @@ fun BrandPickerScreen(
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "I Don't Know the Brand — Auto Sweep",
+                                text = "I Don't Know the Brand — Full Auto-Sweep",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = c.ink
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "Pulses Egypt's top ${category.shortName} codesets every 1.2s. Point phone and tap IT REACTED! to unlock full control.",
+                                text = "Sweeps ALL $sweepCount unique ${category.shortName} hardware codes (Egypt + Global + Universal OEM) with video-style scrub & 1-tap Auto-Save.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = c.muted
                             )
@@ -226,7 +231,7 @@ fun BrandPickerScreen(
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
-                    placeholder = { Text("Search ${category.shortName} brand...") },
+                    placeholder = { Text("Search ${allBrands.size} ${category.shortName} brands (e.g. White Whale, LG...)") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     singleLine = true,
                     shape = RoundedCornerShape(18.dp),
@@ -240,11 +245,12 @@ fun BrandPickerScreen(
                 )
             }
 
-            items(filteredBrands) { brand ->
-                val variants = remember(category, brand) { IrCatalog.findCodesets(category, brand) }
+            items(filteredBrands, key = { it }) { brand ->
+                val count = remember(category, brand) { IrCatalog.profileCountForBrand(category, brand) }
+                val isOem = remember(category, brand) { IrCatalog.isOemAliasBrand(category, brand) }
                 ColorOsCard(
                     onClick = { selectedBrand = brand },
-                    padding = PaddingValues(horizontal = 18.dp, vertical = 15.dp),
+                    padding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
                     shape = RoundedCornerShape(20.dp)
                 ) {
                     Row(
@@ -254,13 +260,13 @@ fun BrandPickerScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(brand, style = MaterialTheme.typography.titleMedium, color = c.ink)
                             Text(
-                                text = variants.joinToString(" · ") { it.protocolLabel }.take(64),
+                                text = if (isOem) "Egypt / OEM Multi-Chipset Hardware Pack" else "Verified Real Hardware IR Database",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = c.muted
                             )
                         }
                         Text(
-                            text = if (variants.size > 1) "${variants.size} profiles" else "1 profile",
+                            text = if (count > 1) "$count codes" else "1 code",
                             style = MaterialTheme.typography.labelSmall,
                             color = c.accent
                         )
@@ -278,6 +284,7 @@ private fun BrandVerifyAndSaveScreen(
     category: IrCategory,
     brand: String,
     onBack: () -> Unit,
+    onStartBrandSweep: () -> Unit,
     onTestButton: (IrCodeset, String) -> Unit,
     onSave: (SavedRemote) -> Unit
 ) {
@@ -307,11 +314,29 @@ private fun BrandVerifyAndSaveScreen(
             }
             Column {
                 Text("$brand ${category.shortName}", style = MaterialTheme.typography.titleLarge, color = c.ink)
-                Text("Test buttons below, then save to unlock full remote", style = MaterialTheme.typography.bodyMedium, color = c.muted)
+                Text("${variants.size} real hardware profiles · Test or Auto-Sweep", style = MaterialTheme.typography.bodyMedium, color = c.muted)
             }
         }
 
         if (variants.size > 1) {
+            ColorOsCard(
+                containerColor = c.accentSoft,
+                borderColor = c.accent.copy(alpha = 0.35f),
+                padding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                onClick = onStartBrandSweep
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconBadge(Icons.Rounded.AutoFixHigh, c.accent, size = 38.dp, iconSize = 20.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-Sweep All ${variants.size} $brand Codes", style = MaterialTheme.typography.titleMedium, color = c.ink)
+                        Text("Fires every $brand hardware code with video-style scrub & 1-tap Auto-Save", style = MaterialTheme.typography.bodyMedium, color = c.muted)
+                    }
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = c.accent)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(variants.indices.toList()) { idx ->
                     val sel = idx == variantIndex
@@ -322,21 +347,21 @@ private fun BrandVerifyAndSaveScreen(
                         modifier = Modifier.clip(CircleShape).clickable { variantIndex = idx }
                     ) {
                         Text(
-                            text = "Profile ${idx + 1}",
+                            text = "Code ${idx + 1}",
                             color = if (sel) Color.White else c.muted,
                             style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                            modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp)
                         )
                     }
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
         }
 
         ColorOsCard(modifier = Modifier.fillMaxWidth()) {
             Text(current.variantLabel, style = MaterialTheme.typography.titleMedium, color = c.ink)
             Text(
-                text = "${current.protocolLabel} · ${current.availableButtons().size} full commands unlocked",
+                text = "${current.protocolLabel} · ${current.availableButtons().size} commands unlocked",
                 style = MaterialTheme.typography.bodyMedium,
                 color = c.muted
             )
