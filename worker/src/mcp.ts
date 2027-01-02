@@ -3,7 +3,7 @@ import type { CommandResult, IrDevicePoolDO } from "./pool-do";
 
 const SERVER_INFO = {
   name: "jarvis-control-ir",
-  version: "2.0.0",
+  version: "2.1.0",
 };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-03-26", "2024-11-05"];
@@ -70,7 +70,7 @@ export const MCP_TOOLS = [
   {
     name: "ir_list_catalog",
     description:
-      "Search the full 6,000+ hardware IR database (1,670+ global & Egypt/MENA brands — old & new, including White Whale, Fresh, Tornado, Unionaire, Carrier, Canon, Nikon, Hikvision, etc.) across all 16 categories (every Oppo IR Remote category PLUS DSLR Cameras, Security CCTV/PTZ, Curtains, Car Audio, KVM & Raw Protocol Forge).",
+      "Search the full 10,500+ hardware IR database (1,780+ global & Egypt/MENA brands — old & new, including White Whale, Fresh, Tornado, Unionaire, Carrier, Canon, Nikon, Hikvision, etc.) across all 16 categories (every Oppo IR Remote category PLUS DSLR Cameras, Security CCTV/PTZ, Curtains, Car Audio, KVM & 29-Protocol Forge).",
     inputSchema: {
       type: "object",
       properties: {
@@ -287,13 +287,13 @@ export const MCP_TOOLS = [
   {
     name: "ir_send_raw",
     description:
-      "Transmit ANY unlisted IR signal on Earth using (1) protocol forge (25 protocols incl. nec, necx, nec42, samsung32, sony12/15/20, rc5, rc5x, rc6, rca, panasonic, pioneer, mitsubishi, jvc, sharp15, lg28, dish, canon, nikon, pentax, apple, roomba, fan12), (2) pronto_hex, OR (3) carrier_hz + pattern_us. Optionally save it permanently as a custom button inside the app.",
+      "Transmit ANY unlisted IR signal on Earth using (1) protocol forge (29 protocols incl. nec, necx, nec42, samsung32, sony12/15/20, rc5, rc5x, rc6, rca, panasonic, panold, proton, pioneer, mitsubishi, jvc, sharp15, lg28, dish, canon, nikon, pentax, apple, roomba, fan12, fan12b, fan12s), (2) pronto_hex, OR (3) carrier_hz + pattern_us. Optionally save it permanently as a custom button inside the app.",
     inputSchema: {
       type: "object",
       properties: {
         protocol: {
           type: "string",
-          enum: ["nec", "necx", "nec42", "samsung32", "sony12", "sony15", "sony20", "rc5", "rc5x", "rc6", "rca", "panasonic", "pioneer", "mitsubishi", "jvc", "sharp15", "lg28", "dish", "canon", "nikon", "pentax", "apple", "roomba", "fan12"],
+          enum: ["nec", "necx", "nec42", "samsung32", "sony12", "sony15", "sony20", "rc5", "rc5x", "rc6", "rca", "panasonic", "panold", "proton", "pioneer", "mitsubishi", "jvc", "sharp15", "lg28", "dish", "canon", "nikon", "pentax", "apple", "roomba", "fan12", "fan12b", "fan12s"],
           description: "Dynamic Protocol Forge: synthesize a real IR bit-frame directly on the phone.",
         },
         hex: {
@@ -553,7 +553,7 @@ async function dispatchToolCall(
         );
       }
       const steps = asInt(args.steps, 1, 1, 15);
-      const index = asInt(args.index, 0, 0, 5000);
+      const index = asInt(args.index, 0, 0, 8000);
       const button = asString(args.button);
       const remoteName = asString(args.remote_name);
       const room = asString(args.room);

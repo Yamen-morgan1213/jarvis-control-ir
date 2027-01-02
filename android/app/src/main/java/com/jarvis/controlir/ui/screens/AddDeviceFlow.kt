@@ -70,9 +70,16 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 fun CategoryPickerScreen(
     onBack: () -> Unit,
     onSelectCategory: (IrCategory) -> Unit,
+    onSelectBrandDirectly: (IrCategory, String) -> Unit,
     onStartMegaSweep: () -> Unit
 ) {
     val c = LocalColorOs.current
+    var globalQuery by remember { mutableStateOf("") }
+    val globalMatches = remember(globalQuery) {
+        if (globalQuery.trim().length >= 2) IrCatalog.searchBrandsAcrossAllCategories(globalQuery, limit = 40)
+        else emptyList()
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -89,8 +96,83 @@ fun CategoryPickerScreen(
             }
             Column {
                 Text("Add IR Device", style = MaterialTheme.typography.titleLarge, color = c.ink)
-                Text("All 16 IR categories · ${IrCatalog.totalBrandCount()}+ brands · Zero hidden", style = MaterialTheme.typography.bodyMedium, color = c.muted)
+                Text(
+                    "All 16 categories · ${IrCatalog.totalBrandCount()}+ brands · ${IrCatalog.totalCodesetCount()}+ codes",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = c.muted
+                )
             }
+        }
+
+        // Instant Global Search Bar across ALL 1,780+ brands & all 16 categories
+        OutlinedTextField(
+            value = globalQuery,
+            onValueChange = { globalQuery = it },
+            placeholder = { Text("Search ANY brand (White Whale, Canon, LG, Carrier...)") },
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            singleLine = true,
+            shape = RoundedCornerShape(18.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = c.card,
+                unfocusedContainerColor = c.card,
+                focusedBorderColor = c.accent,
+                unfocusedBorderColor = c.border
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 4.dp)
+        )
+
+        if (globalQuery.trim().length >= 2) {
+            LazyColumn(
+                contentPadding = PaddingValues(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (globalMatches.isEmpty()) {
+                    item {
+                        ColorOsCard(
+                            containerColor = c.accentSoft,
+                            borderColor = c.accent.copy(alpha = 0.4f),
+                            onClick = onStartMegaSweep
+                        ) {
+                            Text("No exact brand match for '${globalQuery.trim()}'", style = MaterialTheme.typography.titleMedium, color = c.ink)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Tap to run Sweep EVERYTHING (${IrCatalog.totalUniqueSweepCount()}+ unique real hardware signals) — finds ANY IR device even without a brand name.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = c.muted
+                            )
+                        }
+                    }
+                } else {
+                    items(globalMatches, key = { "${it.first.id}:${it.second}" }) { (cat, brand, count) ->
+                        val isOem = remember(cat, brand) { IrCatalog.isOemAliasBrand(cat, brand) }
+                        ColorOsCard(
+                            onClick = { onSelectBrandDirectly(cat, brand) },
+                            padding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                            shape = RoundedCornerShape(18.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconBadge(categoryIcon(cat), categoryAccentColor(cat), size = 40.dp, iconSize = 20.dp)
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(brand, style = MaterialTheme.typography.titleMedium, color = c.ink)
+                                    Text(
+                                        text = if (isOem) "${cat.displayName} · $count OEM + Universal codes" else "${cat.displayName} · $count hardware codes",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = c.muted
+                                    )
+                                }
+                                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = c.muted)
+                            }
+                        }
+                    }
+                }
+            }
+            return
         }
 
         LazyVerticalGrid(
@@ -128,7 +210,7 @@ fun CategoryPickerScreen(
                     Text(cat.displayName, style = MaterialTheme.typography.titleMedium, color = c.ink)
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = if (cat == IrCategory.RAW) "25-Protocol Forge · Pronto Hex" else "$count brands · $codes codes",
+                        text = if (cat == IrCategory.RAW) "29-Protocol Forge · Pronto Hex" else "$count brands · $codes codes",
                         style = MaterialTheme.typography.bodyMedium,
                         color = c.muted
                     )
@@ -145,6 +227,7 @@ fun CategoryPickerScreen(
 @Composable
 fun BrandPickerScreen(
     category: IrCategory,
+    initialBrand: String? = null,
     onBack: () -> Unit,
     onStartAutoSweep: (IrCategory) -> Unit,
     onStartBrandSweep: (IrCategory, String) -> Unit,
@@ -153,7 +236,7 @@ fun BrandPickerScreen(
 ) {
     val c = LocalColorOs.current
     var search by remember { mutableStateOf("") }
-    var selectedBrand by remember { mutableStateOf<String?>(null) }
+    var selectedBrand by remember(category, initialBrand) { mutableStateOf(initialBrand) }
 
     val allBrands = remember(category) { IrCatalog.brandsForCategory(category) }
     val sweepCount = remember(category) { IrCatalog.sweepCountForCategory(category) }
@@ -166,7 +249,9 @@ fun BrandPickerScreen(
         BrandVerifyAndSaveScreen(
             category = category,
             brand = selectedBrand!!,
-            onBack = { selectedBrand = null },
+            onBack = {
+                if (initialBrand != null) onBack() else selectedBrand = null
+            },
             onStartBrandSweep = { onStartBrandSweep(category, selectedBrand!!) },
             onTestButton = onTestCodesetButton,
             onSave = onSaveRemote

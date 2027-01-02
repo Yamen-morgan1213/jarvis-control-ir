@@ -340,8 +340,11 @@ def clean_brand_name(b: str) -> str:
 # Flipper-IRDB protocol converter -> our compact string "p:<proto>:<addr>:<cmd>"
 def encode_flipper_parsed(proto: str, addr_str: str, cmd_str: str):
     p = proto.strip()
-    ab = [int(x, 16) for x in addr_str.strip().split() if x]
-    cb = [int(x, 16) for x in cmd_str.strip().split() if x]
+    try:
+        ab = [int(x, 16) for x in addr_str.strip().split() if x]
+        cb = [int(x, 16) for x in cmd_str.strip().split() if x]
+    except ValueError:
+        return None
     if not ab or not cb:
         return None
     while len(ab) < 4: ab.append(0)
@@ -502,7 +505,7 @@ def encode_irdb_row(proto: str, dev_s: str, sub_s: str, fn_s: str):
         return None
     if dev < 0 or fn < 0:
         return None
-    if p in ("NEC", "NEC1", "NEC2"):
+    if p in ("NEC", "NEC1", "NEC2", "NEC1-y1", "NEC1-y2", "NEC1-f16") or p.startswith("Tivo"):
         if sub < 0 or sub == (255 - (dev & 0xFF)):
             return f"p:nec:{dev & 0xFF:02X}:{fn & 0xFF:02X}"
         addr16 = (dev & 0xFF) | ((sub & 0xFF) << 8)
@@ -534,12 +537,26 @@ def encode_irdb_row(proto: str, dev_s: str, sub_s: str, fn_s: str):
         return f"p:rca:{dev & 0x0F:02X}:{fn & 0xFF:02X}"
     if p in ("Sharp", "Denon"):
         return f"p:sharp:{dev & 0x1F:02X}:{fn & 0xFF:02X}"
+    if p == "Denon-K":
+        sub_eff = sub if sub >= 0 else 0
+        b0, b1, b2, b3, b4 = 0x54, 0x32, dev & 0xFF, sub_eff & 0xFF, fn & 0xFF
+        b5 = b2 ^ b3 ^ b4
+        return f"p:kaseikyo48:{b0:02X}{b1:02X}{b2:02X}{b3:02X}{b4:02X}{b5:02X}"
+    if p == "SharpDVD":
+        sub_eff = sub if sub >= 0 else 0
+        b0, b1, b2, b3, b4 = 0xAA, 0x5A, dev & 0xFF, sub_eff & 0xFF, fn & 0xFF
+        b5 = b2 ^ b3 ^ b4
+        return f"p:kaseikyo48:{b0:02X}{b1:02X}{b2:02X}{b3:02X}{b4:02X}{b5:02X}"
     if p == "Panasonic":
         sub_eff = sub if sub >= 0 else 0
         # Standard Panasonic Kaseikyo: 02 20 [dev] [sub] [fn] [xor]
         b0, b1, b2, b3, b4 = 0x02, 0x20, dev & 0xFF, sub_eff & 0xFF, fn & 0xFF
         b5 = b2 ^ b3 ^ b4
         return f"p:kaseikyo48:{b0:02X}{b1:02X}{b2:02X}{b3:02X}{b4:02X}{b5:02X}"
+    if p == "Panasonic_Old":
+        return f"p:panold:{dev & 0x1F:02X}:{fn & 0x3F:02X}"
+    if p == "Proton":
+        return f"p:proton:{dev & 0xFF:02X}:{fn & 0xFF:02X}"
     if p == "Dish_Network":
         return f"p:dish:{dev & 0x3FF:03X}:{fn & 0x3F:02X}"
     if p == "Mitsubishi":
@@ -714,12 +731,21 @@ def main():
                         if enc:
                             buttons[bkey] = enc
                             protos_seen.add(s.get("protocol", ""))
-                # Only ingest parsed IR_Plus remotes (keeps size razor-sharp & ultra-reliable!)
-                if len(buttons) >= 3:
+                    elif s.get("type") == "raw" and cat in ("fan", "camera", "cctv", "ac", "stb", "heater", "purifier", "vacuum", "led", "projector", "audio"):
+                        try:
+                            freq = int(s.get("frequency", "38000"))
+                            pulses = [int(x) for x in s.get("data", "").split() if x.isdigit()]
+                            enc = encode_raw_signal(freq, pulses)
+                            if enc:
+                                buttons[bkey] = enc
+                                protos_seen.add(f"Raw {freq//1000}kHz")
+                        except ValueError:
+                            pass
+                if len(buttons) >= 2:
                     plabel = ", ".join(sorted(protos_seen)[:2]) or "NEC"
                     add_codeset(cat, brand, variant, plabel, "irplus", buttons, pri_bonus=30)
                     s2_count += 1
-    print(f"[Source 2] IR_Plus curated parsed: {s2_count} remotes ingested")
+    print(f"[Source 2] IR_Plus curated (parsed + raw): {s2_count} remotes ingested")
 
     # ------------------------------------------------------------------
     # SOURCE 3: probonopd/irdb (3,246 CSV files across 647 global brands!)
@@ -943,30 +969,58 @@ def main():
     print(f"[Source 5] Flipper Official Universal unique additions: {s5_count} signals ingested")
 
     # ------------------------------------------------------------------
-    # SOURCE 6: Pronto/CSV Fan & Camera extras + PT2248/TC9148/SC9148 12-bit OEM Fan IC Bank
-    # Covers 99% of unbranded Chinese/Egyptian stand, wall, tower & box fans
-    # (White Whale, Fresh, Tornado, Mienta, Sonai, Prifix, Unionaire, ATA, JAC, Kiriazi)
-    # ZERO TV interference (12-bit PWM pulse-width format has no NEC/Samsung/Sony leader!)
+    # SOURCE 5b: Flipper-IRDB/_Converted_/Power_off.ir (Universal Power-Off bank)
+    # ------------------------------------------------------------------
+    poff_path = os.path.join(SRC_ROOT, "Flipper-IRDB/_Converted_/Power_off.ir")
+    if os.path.exists(poff_path):
+        existing_tv_fps = set()
+        for cs in by_cat["tv"]:
+            _, pk_sig = primary_key_for_cat("tv", cs["k"])
+            if pk_sig:
+                existing_tv_fps.add(signal_fingerprint(pk_sig))
+        poff_added = 0
+        for s in parse_flipper_ir_file(poff_path):
+            if s.get("type") != "parsed":
+                continue
+            enc = encode_flipper_parsed(s.get("protocol", ""), s.get("address", ""), s.get("command", ""))
+            plabel = s.get("protocol", "Universal")
+            if not enc:
+                continue
+            fp = signal_fingerprint(enc)
+            if fp in existing_tv_fps:
+                continue
+            existing_tv_fps.add(fp)
+            poff_added += 1
+            add_codeset("tv", "Universal", f"Universal Power-Off #{poff_added}", plabel, "power-off", {"POWER": enc, "POWER_OFF": enc}, pri_bonus=450)
+        print(f"[Source 5b] Flipper Universal Power_off.ir parsed unique additions: {poff_added}")
+
+    # ------------------------------------------------------------------
+    # SOURCE 6: ALL Flipper-IRDB _Converted_ Pronto (2,523), CSV (3,175) & Other archives
+    # + Peak Egypt/MENA & White Whale Stand/Wall/Tower Fan Chipset Bank
     # ------------------------------------------------------------------
     s6_count = 0
-    for sub in ["Pronto", "CSV"]:
+    RAW_PRIORITY_CATS = {"fan", "camera", "cctv", "purifier", "vacuum", "heater", "led", "projector"}
+    for sub in ["Pronto", "CSV", "Other"]:
         extra_root = os.path.join(SRC_ROOT, f"Flipper-IRDB/_Converted_/{sub}")
         if not os.path.isdir(extra_root):
             continue
         for root, dirs, files in os.walk(extra_root):
-            low = root.lower()
-            if not any(w in low for w in ["fan", "camera", "camcorder"]):
-                continue
-            cat = "fan" if "fan" in low else "camera"
             rel = os.path.relpath(root, extra_root)
             parts = rel.split(os.sep)
-            brand = parts[1] if len(parts) >= 2 else "Generic"
             for fname in sorted(files):
                 if not fname.endswith(".ir"):
                     continue
+                variant = os.path.splitext(fname)[0].replace("_", " ").strip()
+                brand = parts[1] if len(parts) >= 2 and len(parts[0]) <= 2 else (parts[0] if parts[0] != "." else variant.split(" ")[0])
+                cat = infer_category_from_name(f"{rel} {variant}", default_cat="appliance")
+                if brand.upper() in ("QMAX", "STARSAT", "TIGER", "HUMAX", "TRUMANN", "DREAMBOX", "OPENBOX", "STRONG", "SAGEMCOM", "AMSTRAD", "PACE", "ECHOSTAR"):
+                    cat = "stb"
                 sigs = parse_flipper_ir_file(os.path.join(root, fname))
+                if not sigs:
+                    continue
                 buttons = {}
                 protos_seen = set()
+                allow_raw = cat in RAW_PRIORITY_CATS
                 for s in sigs:
                     bk = normalize_button_name(s.get("name", ""), cat)
                     if not bk or bk in buttons:
@@ -976,7 +1030,7 @@ def main():
                         if enc:
                             buttons[bk] = enc
                             protos_seen.add(s.get("protocol", ""))
-                    elif s.get("type") == "raw":
+                    elif s.get("type") == "raw" and allow_raw:
                         try:
                             freq = int(s.get("frequency", "38000"))
                             pulses = [int(x) for x in s.get("data", "").split() if x.isdigit()]
@@ -986,64 +1040,118 @@ def main():
                                 protos_seen.add(f"Raw {freq//1000}kHz")
                         except ValueError:
                             pass
-                if buttons:
-                    variant = os.path.splitext(fname)[0].replace("_", " ").strip()
+                min_keys = 1 if cat in ("fan", "camera", "cctv", "vacuum", "purifier", "heater") else 3
+                if len(buttons) >= min_keys:
                     plabel = ", ".join(sorted(protos_seen)[:2]) or "IR 38kHz"
-                    add_codeset(cat, brand, variant, plabel, sub.lower(), buttons, pri_bonus=20)
+                    add_codeset(cat, brand, variant, plabel, sub.lower(), buttons, pri_bonus=45)
                     s6_count += 1
 
-    # PT2248 / TC9148 / SC9148 / SM5021 / FS-40 / FS-45 12-bit OEM Stand & Wall Fan Chipset Families
-    # Real hardware structure: 12-bit PWM (38kHz, 1260/420='1', 420/1260='0'), 3-5 bit custom prefix + key bit!
+    # PT2248 / TC9148 / SC9148 / SM5021 / HT6221 / FS-40 / FS-45 12-bit OEM Stand & Wall Fan Chipset Families
+    # Real hardware structure: 12-bit PWM (38kHz, 3:1 duty), 3-5 bit custom prefix + key bit!
+    # Includes 420us (standard), 560us (slow resonator), and 320us (fast resonator) timing variants!
     fan12_families = [
-        # (label, prefix_hex, pwr_on_spd, pwr_off, swing, timer, mode, speed_alt)
-        ("Egypt/China OEM Fan IC (FS-40 · 0xD8x)", 0xD80, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
-        ("Egypt/China OEM Fan IC (FS-40B · 0xD8x Bit-Alt)", 0xD80, 0x02, 0x01, 0x08, 0x04, 0x20, 0x10),
-        ("Egypt/China OEM Fan IC (FS-45 · 0xD0x)", 0xD00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
-        ("Egypt/China OEM Fan IC (PT2248 · 0xC0x)", 0xC00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
-        ("Egypt/China OEM Fan IC (PT2248 · 0xC8x)", 0xC80, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
-        ("Egypt/China OEM Fan IC (PT2248 · 0xE0x)", 0xE00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
-        ("Egypt/China OEM Fan IC (PT2248 · 0xE8x)", 0xE80, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
-        ("Egypt/China OEM Fan IC (TC9148 · 0xB0x)", 0xB00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
-        ("Egypt/China OEM Fan IC (TC9148 · 0xB8x)", 0xB80, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
-        ("Egypt/China OEM Fan IC (SC9148 · 0x80x)", 0x800, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
-        ("Egypt/China OEM Fan IC (SC9148 · 0x88x)", 0x880, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
-        ("Egypt/China OEM Fan IC (SC9148 · 0x90x)", 0x900, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
-        ("Egypt/China OEM Fan IC (SC9148 · 0xA0x)", 0xA00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
-        ("Egypt/China OEM Fan IC (SC9148 · 0xF0x)", 0xF00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
-        ("Egypt/China OEM Fan IC (SC9148 · 0xF8x)", 0xF80, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
-        ("Egypt/China OEM Fan IC (SM5021 · 0x40x)", 0x400, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
-        ("Egypt/China OEM Fan IC (SM5021 · 0x60x)", 0x600, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
-        ("Egypt/China OEM Fan IC (YS-168 · 0xD8x Hi)", 0xD80, 0x04, 0x08, 0x10, 0x20, 0x40, 0x01),
-        ("Egypt/China OEM Fan IC (YS-168 · 0xD0x Hi)", 0xD00, 0x04, 0x08, 0x10, 0x20, 0x40, 0x01),
-        ("Egypt/China OEM Fan IC (YS-168 · 0xC0x Hi)", 0xC00, 0x04, 0x08, 0x10, 0x20, 0x40, 0x01),
-        ("Egypt/China OEM Fan IC (YS-168 · 0xE0x Hi)", 0xE00, 0x04, 0x08, 0x10, 0x20, 0x40, 0x01),
-        ("Egypt/China OEM Fan IC (YS-168 · 0x80x Hi)", 0x800, 0x04, 0x08, 0x10, 0x20, 0x40, 0x01),
-        ("Egypt/China OEM Fan IC (Midea/FS · 0xD8x HighBit)", 0xD80, 0x10, 0x20, 0x08, 0x04, 0x02, 0x01),
-        ("Egypt/China OEM Fan IC (Midea/FS · 0xC0x HighBit)", 0xC00, 0x10, 0x20, 0x08, 0x04, 0x02, 0x01),
-        ("Egypt/China OEM Fan IC (Midea/FS · 0x80x HighBit)", 0x800, 0x10, 0x20, 0x08, 0x04, 0x02, 0x01),
-        ("Egypt/China OEM Fan IC (Singfun · 0x00x)", 0x000, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
-        ("Egypt/China OEM Fan IC (Singfun · 0x10x)", 0x100, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
-        ("Egypt/China OEM Fan IC (Singfun · 0x20x)", 0x200, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
-        ("Egypt/China OEM Fan IC (Singfun · 0x30x)", 0x300, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
-        ("Egypt/China OEM Fan IC (Singfun · 0x50x)", 0x500, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
-        ("Egypt/China OEM Fan IC (Singfun · 0x70x)", 0x700, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
-        ("Egypt/China OEM Fan IC (Wall Fan · 0xD8x 0x40)", 0xD80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02),
+        # (label, proto, prefix_hex, pwr_on_spd, pwr_off, swing, timer, mode, speed_alt)
+        ("Egypt/China OEM Fan IC (FS-40 · 0xD8x)", "fan12", 0xD80, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt/China OEM Fan IC (FS-40B · 0xD8x Bit-Alt)", "fan12", 0xD80, 0x02, 0x01, 0x08, 0x04, 0x20, 0x10),
+        ("Egypt/China OEM Fan IC (FS-45 · 0xD0x)", "fan12", 0xD00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt/China OEM Fan IC (PT2248 · 0xC0x)", "fan12", 0xC00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt/China OEM Fan IC (PT2248 · 0xC8x)", "fan12", 0xC80, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt/China OEM Fan IC (PT2248 · 0xE0x)", "fan12", 0xE00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt/China OEM Fan IC (PT2248 · 0xE8x)", "fan12", 0xE80, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt/China OEM Fan IC (TC9148 · 0xB0x)", "fan12", 0xB00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt/China OEM Fan IC (TC9148 · 0xB8x)", "fan12", 0xB80, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt/China OEM Fan IC (SC9148 · 0x80x)", "fan12", 0x800, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt/China OEM Fan IC (SC9148 · 0x88x)", "fan12", 0x880, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt/China OEM Fan IC (SC9148 · 0x90x)", "fan12", 0x900, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt/China OEM Fan IC (SC9148 · 0xA0x)", "fan12", 0xA00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt/China OEM Fan IC (SC9148 · 0xF0x)", "fan12", 0xF00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt/China OEM Fan IC (SC9148 · 0xF8x)", "fan12", 0xF80, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt/China OEM Fan IC (SM5021 · 0x40x)", "fan12", 0x400, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt/China OEM Fan IC (SM5021 · 0x60x)", "fan12", 0x600, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt/China OEM Fan IC (YS-168 · 0xD8x Hi)", "fan12", 0xD80, 0x04, 0x08, 0x10, 0x20, 0x40, 0x01),
+        ("Egypt/China OEM Fan IC (YS-168 · 0xD0x Hi)", "fan12", 0xD00, 0x04, 0x08, 0x10, 0x20, 0x40, 0x01),
+        ("Egypt/China OEM Fan IC (YS-168 · 0xC0x Hi)", "fan12", 0xC00, 0x04, 0x08, 0x10, 0x20, 0x40, 0x01),
+        ("Egypt/China OEM Fan IC (YS-168 · 0xE0x Hi)", "fan12", 0xE00, 0x04, 0x08, 0x10, 0x20, 0x40, 0x01),
+        ("Egypt/China OEM Fan IC (YS-168 · 0x80x Hi)", "fan12", 0x800, 0x04, 0x08, 0x10, 0x20, 0x40, 0x01),
+        ("Egypt/China OEM Fan IC (Midea/FS · 0xD8x HighBit)", "fan12", 0xD80, 0x10, 0x20, 0x08, 0x04, 0x02, 0x01),
+        ("Egypt/China OEM Fan IC (Midea/FS · 0xC0x HighBit)", "fan12", 0xC00, 0x10, 0x20, 0x08, 0x04, 0x02, 0x01),
+        ("Egypt/China OEM Fan IC (Midea/FS · 0x80x HighBit)", "fan12", 0x800, 0x10, 0x20, 0x08, 0x04, 0x02, 0x01),
+        ("Egypt/China OEM Fan IC (Singfun · 0x00x)", "fan12", 0x000, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt/China OEM Fan IC (Singfun · 0x10x)", "fan12", 0x100, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt/China OEM Fan IC (Singfun · 0x20x)", "fan12", 0x200, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt/China OEM Fan IC (Singfun · 0x30x)", "fan12", 0x300, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt/China OEM Fan IC (Singfun · 0x50x)", "fan12", 0x500, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt/China OEM Fan IC (Singfun · 0x70x)", "fan12", 0x700, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt/China OEM Fan IC (Wall Fan · 0xD8x 0x40)", "fan12", 0xD80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02),
+        # 560us (1680/560) slow-resonator 12-bit stand fan chips (common in Egyptian White Whale / Fresh / ATA fans!)
+        ("Egypt OEM Fan IC 560us (FS-40 · 0xD8x)", "fan12b", 0xD80, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt OEM Fan IC 560us (FS-45 · 0xD0x)", "fan12b", 0xD00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt OEM Fan IC 560us (PT2248 · 0xC0x)", "fan12b", 0xC00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt OEM Fan IC 560us (SC9148 · 0x80x)", "fan12b", 0x800, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt OEM Fan IC 560us (PT2248 · 0xE0x)", "fan12b", 0xE00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt OEM Fan IC 560us (SC9148 · 0xF0x)", "fan12b", 0xF00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        # 320us (960/320) fast-resonator 12-bit wall/box fan chips
+        ("Egypt OEM Fan IC 320us (FS-40 · 0xD8x)", "fan12s", 0xD80, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt OEM Fan IC 320us (PT2248 · 0xC0x)", "fan12s", 0xC00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt OEM Fan IC 320us (SC9148 · 0x80x)", "fan12s", 0x800, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt OEM Fan IC 320us (PT2248 · 0xE0x)", "fan12s", 0xE00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20),
+        ("Egypt OEM Fan IC 320us (YS-168 · 0xD8x Hi)", "fan12s", 0xD80, 0x04, 0x08, 0x10, 0x20, 0x40, 0x01),
+        ("Egypt OEM Fan IC 320us (Midea · 0xD8x HighBit)", "fan12s", 0xD80, 0x10, 0x20, 0x08, 0x04, 0x02, 0x01),
     ]
-    for idx_f, (label, pfx, b_pwr, b_off, b_swg, b_tmr, b_mod, b_spd) in enumerate(fan12_families):
+    for idx_f, (label, fproto, pfx, b_pwr, b_off, b_swg, b_tmr, b_mod, b_spd) in enumerate(fan12_families):
         buttons = {
-            "POWER": f"p:fan12:{(pfx | b_pwr):03X}",
-            "POWER_ON": f"p:fan12:{(pfx | b_pwr):03X}",
-            "POWER_OFF": f"p:fan12:{(pfx | b_off):03X}",
-            "SPEED": f"p:fan12:{(pfx | b_spd):03X}",
-            "SPEED_UP": f"p:fan12:{(pfx | b_pwr):03X}",
-            "SPEED_DOWN": f"p:fan12:{(pfx | b_spd):03X}",
-            "SWING": f"p:fan12:{(pfx | b_swg):03X}",
-            "TIMER": f"p:fan12:{(pfx | b_tmr):03X}",
-            "MODE": f"p:fan12:{(pfx | b_mod):03X}",
+            "POWER": f"p:{fproto}:{(pfx | b_pwr):03X}",
+            "POWER_ON": f"p:{fproto}:{(pfx | b_pwr):03X}",
+            "POWER_OFF": f"p:{fproto}:{(pfx | b_off):03X}",
+            "SPEED": f"p:{fproto}:{(pfx | b_spd):03X}",
+            "SPEED_UP": f"p:{fproto}:{(pfx | b_pwr):03X}",
+            "SPEED_DOWN": f"p:{fproto}:{(pfx | b_spd):03X}",
+            "SWING": f"p:{fproto}:{(pfx | b_swg):03X}",
+            "TIMER": f"p:{fproto}:{(pfx | b_tmr):03X}",
+            "MODE": f"p:{fproto}:{(pfx | b_mod):03X}",
         }
-        add_codeset("fan", "Generic", label, "FAN 12-Bit 38kHz", "oem-fan12", buttons, pri_bonus=12 + idx_f)
+        add_codeset("fan", "Generic", label, "FAN 12-Bit 38kHz", "oem-fan12", buttons, pri_bonus=8 + idx_f)
         s6_count += 1
-    print(f"[Source 6] Pronto/CSV Fan/Cam + 32 PT2248/TC9148 12-bit Fan IC families: {s6_count} added")
+
+    # Chinese / Egyptian Digital NEC Stand & Tower Fan PCB Boards (White Whale / Fresh / Midea / Chigo / Airmate / Singfun OEMs)
+    # Strictly filtered against TV power collisions below!
+    nec_fan_boards = [
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x00/0x02)", "nec", 0x00, 0x02, 0x03, 0x05, 0x04, 0x06),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x00/0x09)", "nec", 0x00, 0x09, 0x0C, 0x15, 0x0D, 0x18),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x00/0x10)", "nec", 0x00, 0x10, 0x11, 0x12, 0x13, 0x14),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x00/0x12)", "nec", 0x00, 0x12, 0x10, 0x14, 0x15, 0x16),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x00/0x16)", "nec", 0x00, 0x16, 0x0C, 0x18, 0x5E, 0x08),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x00/0x40)", "nec", 0x00, 0x40, 0x41, 0x42, 0x43, 0x44),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x00/0x46)", "nec", 0x00, 0x46, 0x47, 0x44, 0x40, 0x43),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x00/0x47)", "nec", 0x00, 0x47, 0x45, 0x46, 0x44, 0x40),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x00/0x5E)", "nec", 0x00, 0x5E, 0x08, 0x1C, 0x5A, 0x42),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x01/0x01)", "nec", 0x01, 0x01, 0x02, 0x03, 0x04, 0x05),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x01/0x0A)", "nec", 0x01, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x01/0x10)", "nec", 0x01, 0x10, 0x11, 0x12, 0x13, 0x14),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x01/0x12)", "nec", 0x01, 0x12, 0x14, 0x16, 0x18, 0x1A),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x02/0x01)", "nec", 0x02, 0x01, 0x02, 0x03, 0x04, 0x05),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x02/0x0A)", "nec", 0x02, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x03/0x01)", "nec", 0x03, 0x01, 0x02, 0x03, 0x04, 0x05),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x04/0x01)", "nec", 0x04, 0x01, 0x02, 0x03, 0x04, 0x05),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x10/0x01)", "nec", 0x10, 0x01, 0x02, 0x03, 0x04, 0x05),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x20/0x01)", "nec", 0x20, 0x01, 0x02, 0x03, 0x04, 0x05),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x40/0x01)", "nec", 0x40, 0x01, 0x02, 0x03, 0x04, 0x05),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x80/0x01)", "nec", 0x80, 0x01, 0x02, 0x03, 0x04, 0x05),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x80/0x0A)", "nec", 0x80, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0x86/0x01)", "nec", 0x86, 0x01, 0x02, 0x03, 0x04, 0x05),
+        ("Egypt/China Digital Stand Fan PCB (NEC 0xFE/0x01)", "nec", 0xFE, 0x01, 0x02, 0x03, 0x04, 0x05),
+    ]
+    for idx_n, (label, _, addr, k_pwr, k_spd, k_swg, k_tmr, k_mod) in enumerate(nec_fan_boards):
+        buttons = {
+            "POWER": f"p:nec:{addr:02X}:{k_pwr:02X}",
+            "SPEED": f"p:nec:{addr:02X}:{k_spd:02X}",
+            "SWING": f"p:nec:{addr:02X}:{k_swg:02X}",
+            "TIMER": f"p:nec:{addr:02X}:{k_tmr:02X}",
+            "MODE": f"p:nec:{addr:02X}:{k_mod:02X}",
+        }
+        add_codeset("fan", "Generic", label, "NEC 38kHz", "oem-fan-nec", buttons, pri_bonus=60 + idx_n)
+        s6_count += 1
+    print(f"[Source 6] Pronto/CSV/Other + 44 12-bit Fan ICs + 24 NEC Fan PCBs: {s6_count} added")
 
     # ------------------------------------------------------------------
     # CROSS-CATEGORY SAFETY: Filter exact TV-Power collisions out of default Fan sweep!
@@ -1064,20 +1172,20 @@ def main():
     print(f"[Safety] Marked {fan_colliding} Fan codesets with exact TV-Power overlap as tvSafe=false")
 
     # ------------------------------------------------------------------
-    # DEDUPLICATE SWEEP ORDER & WRITE PER-CATEGORY GZIPPED JSON ASSETS
+    # DEDUPLICATE SWEEP ORDER & WRITE PER-CATEGORY PLAIN JSON ASSETS
+    # (Plain .json avoids Android AAPT2 stripping .gz suffixes; APK ZIP DEFLATE compresses 85-93%!)
     # ------------------------------------------------------------------
     index_cats = {}
     total_codesets = 0
     total_unique_sweep = 0
-    total_gz_bytes = 0
+    total_raw_bytes = 0
+    total_est_zip_bytes = 0
     all_brands_set = set()
 
     for cat in CATEGORIES:
         items = by_cat[cat]
-        # Sort by priority, then brand, then variant
         items.sort(key=lambda x: (x["pri"], x["b"].lower(), x["v"].lower()))
 
-        # Build deduplicated sweep index (unique primary Power/Shutter fingerprint!)
         seen_sweep_fp = set()
         sweep_ids = []
         brand_counts = collections.Counter()
@@ -1096,7 +1204,6 @@ def main():
                 seen_sweep_fp.add(fp)
                 sweep_ids.append(cs["id"])
 
-        # Strip temporary pri field before writing
         clean_items = []
         for cs in items:
             obj = {
@@ -1116,15 +1223,15 @@ def main():
             "sweepIds": sweep_ids,
         }
         raw_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-        gz_path = os.path.join(OUT_DIR, f"cat_{cat}.json.gz")
-        with gzip.open(gz_path, "wb", compresslevel=9) as gz:
-            gz.write(raw_bytes)
-        gz_size = os.path.getsize(gz_path)
-        total_gz_bytes += gz_size
+        json_path = os.path.join(OUT_DIR, f"cat_{cat}.json")
+        with open(json_path, "wb") as fh:
+            fh.write(raw_bytes)
+        est_zip = len(gzip.compress(raw_bytes, compresslevel=9))
+        total_raw_bytes += len(raw_bytes)
+        total_est_zip_bytes += est_zip
         total_codesets += len(clean_items)
         total_unique_sweep += len(sweep_ids)
 
-        # Sort brands for index: Egypt/priority brands first, then alphabetical
         p_list = PRIORITY_BRANDS.get(cat, [])
         p_map = {pb.lower(): i for i, pb in enumerate(p_list)}
         sorted_brands = sorted(
@@ -1136,7 +1243,7 @@ def main():
             "sweepCount": len(sweep_ids),
             "brands": [[b, c] for b, c in sorted_brands],
         }
-        print(f"  cat_{cat:10s}.json.gz : {len(clean_items):4d} codesets | {len(sweep_ids):4d} unique sweep | {len(sorted_brands):3d} brands | {gz_size/1024:6.1f} KB gz")
+        print(f"  cat_{cat:10s}.json : {len(clean_items):4d} codesets | {len(sweep_ids):4d} unique sweep | {len(sorted_brands):3d} brands | {est_zip/1024:6.1f} KB zip")
 
     # Write brand_aliases (Egypt/MENA + Oppo official IR Remote brand names -> real OEM hardware pools!)
     brand_aliases = {
@@ -1171,6 +1278,12 @@ def main():
             "Royal": ["Generic", "Taobao", "Airmate", "Midea", "Pelonis"],
             "Mega": ["Generic", "Taobao", "Airmate", "Midea", "Pelonis"],
             "Black & White": ["Generic", "Taobao", "Airmate", "Midea", "Pelonis"],
+            "Ariston": ["Generic", "Midea", "Pelonis", "Rowenta", "Black+Decker"],
+            "Beko": ["Generic", "Midea", "Pelonis", "Rowenta", "Airmate"],
+            "Zanussi": ["Generic", "Midea", "Pelonis", "Rowenta", "Airmate"],
+            "Geepas": ["Generic", "Taobao", "Airmate", "Midea", "Pelonis", "Black+Decker"],
+            "Krypton": ["Generic", "Taobao", "Airmate", "Midea", "Pelonis"],
+            "Sanford": ["Generic", "Taobao", "Airmate", "Midea", "Pelonis"],
         },
         "tv": {
             "Tornado": ["Toshiba", "Sharp", "Hisense", "TCL", "Skyworth", "LG", "Samsung"],
@@ -1220,6 +1333,8 @@ def main():
             "Lloyd": ["Midea", "Gree", "AUX", "Haier"],
             "Godrej": ["Midea", "Gree", "AUX"],
             "O'General": ["Fujitsu", "General Electric", "Daikin"],
+            "Miraco": ["Carrier", "Midea", "Gree"],
+            "Free Air": ["Midea", "Gree", "AUX", "Chigo"],
         },
         "stb": {
             "beIN": ["Humax", "Technicolor", "Pace", "Samsung", "StarSat"],
@@ -1232,6 +1347,8 @@ def main():
             "MediaStar": ["StarSat", "Qmax", "Tiger", "Strong"],
             "Hyper": ["StarSat", "Qmax", "Tiger", "Strong"],
             "Supermax": ["StarSat", "Qmax", "Tiger", "Strong", "Humax"],
+            "Nova": ["StarSat", "Qmax", "Tiger", "Strong"],
+            "Royal": ["StarSat", "Qmax", "Tiger", "Strong"],
         },
         "heater": {
             "White Whale": ["DeLonghi", "Honeywell", "Lasko", "Dreo", "Pelonis", "Klarstein", "Rowenta", "Taurus"],
@@ -1241,6 +1358,22 @@ def main():
             "Sonai": ["DeLonghi", "Honeywell", "Lasko", "Pelonis", "Taurus"],
             "Kiriazi": ["DeLonghi", "Honeywell", "Lasko", "Pelonis"],
             "Ariston": ["DeLonghi", "Honeywell", "Klarstein", "Dimplex"],
+            "Unionaire": ["DeLonghi", "Honeywell", "Lasko", "Pelonis", "Klarstein"],
+        },
+        "purifier": {
+            "White Whale": ["Sharp", "Xiaomi", "Dyson", "Levoit", "Philips", "Honeywell", "Midea"],
+            "Fresh": ["Sharp", "Xiaomi", "Philips", "Honeywell", "Midea"],
+            "Tornado": ["Sharp", "Panasonic", "Daikin", "Xiaomi", "Philips"],
+            "Unionaire": ["Sharp", "Xiaomi", "Honeywell", "Midea", "Philips"],
+            "Samsung": ["LG", "Sharp", "Philips", "Xiaomi", "Daikin"],
+        },
+        "vacuum": {
+            "Xiaomi": ["Roborock", "iRobot", "Eufy", "Ecovacs", "Dreame"],
+            "Roborock": ["Xiaomi", "iRobot", "Eufy", "Ecovacs"],
+            "Dreame": ["Xiaomi", "Roborock", "iRobot", "Eufy"],
+            "Roomba": ["iRobot"],
+            "Deebot": ["Ecovacs", "iRobot", "Eufy"],
+            "Anker": ["Eufy", "iRobot"],
         },
         "camera": {
             "Leica": ["Panasonic", "Canon", "Nikon"],
@@ -1258,10 +1391,15 @@ def main():
             "Fresh": ["Generic", "Philips", "IKEA"],
             "Tornado": ["Generic", "Philips", "IKEA"],
         },
+        "dvd": {
+            "Tornado": ["Toshiba", "Sharp", "Sony", "LG", "Samsung"],
+            "Fresh": ["LG", "Samsung", "Sony", "Philips"],
+            "Unionaire": ["LG", "Samsung", "Sony", "Philips"],
+        },
     }
 
     index_obj = {
-        "version": 2,
+        "version": 3,
         "totalCodesets": total_codesets,
         "totalUniqueSweep": total_unique_sweep,
         "totalBrands": len(all_brands_set),
@@ -1269,18 +1407,19 @@ def main():
         "aliases": brand_aliases,
     }
     idx_bytes = json.dumps(index_obj, separators=(",", ":")).encode("utf-8")
-    idx_path = os.path.join(OUT_DIR, "index.json.gz")
-    with gzip.open(idx_path, "wb", compresslevel=9) as gz:
-        gz.write(idx_bytes)
-    idx_size = os.path.getsize(idx_path)
-    total_gz_bytes += idx_size
+    idx_path = os.path.join(OUT_DIR, "index.json")
+    with open(idx_path, "wb") as fh:
+        fh.write(idx_bytes)
+    idx_zip = len(gzip.compress(idx_bytes, compresslevel=9))
+    total_raw_bytes += len(idx_bytes)
+    total_est_zip_bytes += idx_zip
 
     print("=" * 72)
     print(f"TOTAL HARVESTED CODESETS : {total_codesets}")
     print(f"TOTAL UNIQUE SWEEP SIGS  : {total_unique_sweep}")
     print(f"TOTAL UNIQUE REAL BRANDS : {len(all_brands_set)} (+ {sum(len(v) for v in brand_aliases.values())} Egypt/MENA/OEM aliases)")
-    print(f"INDEX SIZE               : {idx_size/1024:.1f} KB gz")
-    print(f"TOTAL ASSET PACK SIZE    : {total_gz_bytes/1024/1024:.2f} MB gz")
+    print(f"INDEX SIZE               : {len(idx_bytes)/1024:.1f} KB raw ({idx_zip/1024:.1f} KB zip)")
+    print(f"TOTAL ASSET PACK SIZE    : {total_raw_bytes/1024/1024:.2f} MB raw (~{total_est_zip_bytes/1024/1024:.2f} MB in APK)")
     print("=" * 72)
 
 if __name__ == "__main__":

@@ -301,8 +301,17 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = c.muted
             )
+            val assetDbOk = remember { com.jarvis.controlir.ir.IrAssetDatabase.isLoaded() }
+            val assetSource = remember { com.jarvis.controlir.ir.IrAssetDatabase.loadedSource }
+            val assetErr = remember { com.jarvis.controlir.ir.IrAssetDatabase.lastLoadError }
             Text(
-                text = "Offline IR Database: ${IrCatalog.totalCodesetCount()}+ real profiles (${IrCatalog.totalUniqueSweepCount()}+ unique sweep signals) across ${IrCatalog.totalBrandCount()}+ brands & all 16 categories",
+                text = "Offline IR Database: ${if (assetDbOk) "ACTIVE ✓" else "FALLBACK"} · ${IrCatalog.totalCodesetCount()}+ real profiles (${IrCatalog.totalUniqueSweepCount()}+ unique sweep) · ${IrCatalog.totalBrandCount()}+ brands · all 16 categories",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (assetDbOk) c.success else c.danger,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = if (assetErr != null) "DB Status: $assetErr" else "Asset Pack: $assetSource",
                 style = MaterialTheme.typography.bodyMedium,
                 color = c.muted
             )

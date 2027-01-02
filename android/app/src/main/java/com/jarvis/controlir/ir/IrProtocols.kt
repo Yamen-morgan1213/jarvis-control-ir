@@ -576,20 +576,63 @@ object IrProtocols {
      * Universal 12-bit Pulse-Width Fan protocol (38 kHz, no leader, 1260/420='1', 420/1260='0', 3 frames).
      * Used by the majority of Egypt/global Stand Fans, Wall Fans, Tower Fans, and Air Coolers.
      */
-    fun fan12Bit(code12: Int): IrSignal {
+    fun fan12Bit(code12: Int, unitUs: Int = 420): IrSignal {
+        val longUs = unitUs * 3
+        val gapUs = (unitUs * 17).coerceIn(5000, 12000)
         val list = ArrayList<Int>(3 * 24)
         repeat(3) {
             for (bit in 11 downTo 0) {
                 if (((code12 ushr bit) and 1) == 1) {
-                    list.add(1260); list.add(420)
+                    list.add(longUs); list.add(unitUs)
                 } else {
-                    list.add(420); list.add(1260)
+                    list.add(unitUs); list.add(longUs)
                 }
             }
-            // Replace last bit space with inter-frame gap (~7200us)
-            list[list.lastIndex] = 7200
+            list[list.lastIndex] = gapUs
         }
         return IrSignal(38000, list.toIntArray(), "FAN_12BIT")
+    }
+
+    /**
+     * Panasonic Old (22-bit: 5-bit device + 6-bit command + inverted 5-bit device + inverted 6-bit command, 57.6kHz).
+     */
+    fun panasonicOld(device: Int, command: Int): IrSignal {
+        val d = device and 0x1F
+        val c = command and 0x3F
+        val bits22 = d or (c shl 5) or ((d.inv() and 0x1F) shl 11) or ((c.inv() and 0x3F) shl 16)
+        val list = ArrayList<Int>(2 * (2 + 22 * 2 + 2))
+        repeat(2) {
+            list.add(3333); list.add(3333)
+            for (bit in 0 until 22) {
+                list.add(833)
+                list.add(if (((bits22 ushr bit) and 1) == 1) 2500 else 833)
+            }
+            list.add(833); list.add(36000)
+        }
+        return IrSignal(57600, list.toIntArray(), "PANASONIC_OLD")
+    }
+
+    /**
+     * Proton / Classic 16-bit protocol (38 kHz: 8000/4000 header + 8-bit dev + 500/4000 split + 8-bit cmd).
+     */
+    fun proton(device: Int, command: Int): IrSignal {
+        val d = device and 0xFF
+        val c = command and 0xFF
+        val list = ArrayList<Int>(2 * (2 + 16 * 2 + 4))
+        repeat(2) {
+            list.add(8000); list.add(4000)
+            for (bit in 0 until 8) {
+                list.add(500)
+                list.add(if (((d ushr bit) and 1) == 1) 1500 else 500)
+            }
+            list.add(500); list.add(4000)
+            for (bit in 0 until 8) {
+                list.add(500)
+                list.add(if (((c ushr bit) and 1) == 1) 1500 else 500)
+            }
+            list.add(500); list.add(25000)
+        }
+        return IrSignal(38000, list.toIntArray(), "PROTON")
     }
 
     /**
@@ -751,7 +794,11 @@ object IrProtocols {
                         "sharp" -> sharp15(parts[2].toInt(16), parts.getOrNull(3)?.toInt(16) ?: 0)
                         "dish" -> dish16(parts.getOrNull(3)?.toInt(16) ?: 0, parts[2].toInt(16))
                         "mitsubishi" -> mitsubishi16(parts[2].toInt(16), parts.getOrNull(3)?.toInt(16) ?: 0)
-                        "fan12" -> fan12Bit(parts[2].toInt(16))
+                        "panold" -> panasonicOld(parts[2].toInt(16), parts.getOrNull(3)?.toInt(16) ?: 0)
+                        "proton" -> proton(parts[2].toInt(16), parts.getOrNull(3)?.toInt(16) ?: 0)
+                        "fan12" -> fan12Bit(parts[2].toInt(16), 420)
+                        "fan12b" -> fan12Bit(parts[2].toInt(16), 560)
+                        "fan12s" -> fan12Bit(parts[2].toInt(16), 320)
                         else -> null
                     }
                 }
@@ -801,6 +848,8 @@ object IrProtocols {
             "panasonic", "kaseikyo" -> Result.success(panasonicKaseikyo(address, subAddress, command))
             "pioneer" -> Result.success(pioneer(address, command))
             "mitsubishi" -> Result.success(mitsubishi16(address, command))
+            "panold", "panasonic_old" -> Result.success(panasonicOld(address, command))
+            "proton" -> Result.success(proton(address, command))
             "jvc" -> Result.success(jvc(address, command))
             "sharp", "sharp15", "denon" -> Result.success(sharp15(address, command))
             "lg28" -> Result.success(lg28(hexValue ?: (((address and 0xFFFF).toLong() shl 12) or (command and 0xFFF).toLong())))
@@ -810,10 +859,12 @@ object IrProtocols {
             "pentax" -> Result.success(pentaxShutter(delay3s = command != 0))
             "apple", "apple_tv" -> Result.success(appleTv(command))
             "roomba" -> Result.success(roomba(command))
-            "fan12", "fan_12bit" -> Result.success(fan12Bit(hexValue?.toInt() ?: command))
+            "fan12", "fan_12bit" -> Result.success(fan12Bit(hexValue?.toInt() ?: command, 420))
+            "fan12b" -> Result.success(fan12Bit(hexValue?.toInt() ?: command, 560))
+            "fan12s" -> Result.success(fan12Bit(hexValue?.toInt() ?: command, 320))
             else -> Result.failure(
                 IllegalArgumentException(
-                    "Unsupported protocol '$protocol'. Supported: nec, necx, nec42, samsung32, sony12, sony15, sony20, rc5, rc5x, rc6, rca, panasonic, pioneer, mitsubishi, jvc, sharp15, lg28, dish, canon, nikon, pentax, apple, roomba, fan12."
+                    "Unsupported protocol '$protocol'. Supported: nec, necx, nec42, samsung32, sony12, sony15, sony20, rc5, rc5x, rc6, rca, panasonic, panold, proton, pioneer, mitsubishi, jvc, sharp15, lg28, dish, canon, nikon, pentax, apple, roomba, fan12, fan12b, fan12s."
                 )
             )
         }

@@ -39,7 +39,7 @@ import kotlinx.coroutines.launch
 private sealed interface ScreenRoute {
     data object Home : ScreenRoute
     data object PickCategory : ScreenRoute
-    data class PickBrand(val category: IrCategory) : ScreenRoute
+    data class PickBrand(val category: IrCategory, val initialBrand: String? = null) : ScreenRoute
     data object Sweep : ScreenRoute
     data class Remote(val remoteId: String) : ScreenRoute
     data class RawLab(val initialRemoteName: String = "Custom IR Lab") : ScreenRoute
@@ -153,7 +153,7 @@ private fun JarvisIrRoot(
                 onToast("Button '$button' unavailable for ${remote.brand}")
                 return@launch
             }
-            val report = app.hardware.transmit(sig)
+            val report = app.hardware.transmit(sig, repeat = settings.signalBoost)
             if (report.ok) {
                 app.pulseHapticTick()
             } else {
@@ -170,7 +170,7 @@ private fun JarvisIrRoot(
                 onToast("Unable to encode HVAC state for ${remote.brand}")
                 return@launch
             }
-            val report = app.hardware.transmit(sig)
+            val report = app.hardware.transmit(sig, repeat = settings.signalBoost)
             if (report.ok) {
                 app.repository.updateAcState(remote.id, nextState)
                 app.pulseHapticTick()
@@ -229,18 +229,22 @@ private fun JarvisIrRoot(
                     ScreenRoute.PickBrand(cat)
                 }
             },
+            onSelectBrandDirectly = { cat, brand ->
+                route = ScreenRoute.PickBrand(cat, initialBrand = brand)
+            },
             onStartMegaSweep = { startSweep(null) }
         )
 
         is ScreenRoute.PickBrand -> BrandPickerScreen(
             category = cur.category,
+            initialBrand = cur.initialBrand,
             onBack = { route = ScreenRoute.PickCategory },
             onStartAutoSweep = { cat -> startSweep(cat) },
             onStartBrandSweep = { cat, brand -> startSweep(cat, brand) },
             onTestCodesetButton = { cs, btn ->
                 scope.launch {
                     val sig = cs.encodeButton(btn) ?: return@launch
-                    val report = app.hardware.transmit(sig)
+                    val report = app.hardware.transmit(sig, repeat = settings.signalBoost)
                     if (report.ok) app.pulseHapticTick()
                     else onToast(report.error ?: "IR transmit failed")
                 }
@@ -270,6 +274,18 @@ private fun JarvisIrRoot(
                 RemoteScreen(
                     remote = remote,
                     lastPulseAtMs = lastPulseAtMs,
+                    signalBoost = settings.signalBoost,
+                    onCycleSignalBoost = {
+                        val next = (settings.signalBoost % 3) + 1
+                        app.settings.setSignalBoost(next)
+                        app.pulseHapticTick()
+                        val label = when (next) {
+                            1 -> "IR Boost: 1x (Standard)"
+                            2 -> "IR Boost: 2x (Strong)"
+                            else -> "IR Boost: 3x (Max Range)"
+                        }
+                        onToast(label)
+                    },
                     onBack = { route = ScreenRoute.Home },
                     onSendButton = { btn -> fireRemoteButton(remote, btn) },
                     onSendAcState = { st -> fireRemoteAcState(remote, st) },

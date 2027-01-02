@@ -73,7 +73,11 @@ object IrCatalog {
 
     fun totalBrandCount(): Int {
         IrAssetDatabase.ensureIndexLoaded()
-        return IrAssetDatabase.totalAssetBrands + 104
+        return if (IrAssetDatabase.totalAssetBrands > 0) {
+            IrAssetDatabase.totalAssetBrands + IrAssetDatabase.totalAssetAliases
+        } else {
+            allCodesets.map { it.brand.lowercase() }.distinct().size
+        }
     }
 
     fun totalUniqueSweepCount(): Int {
@@ -114,7 +118,6 @@ object IrCatalog {
         core.forEach { combined[it.id] = it }
         if (pack != null) {
             if (category == IrCategory.FAN && includeDeepScan) {
-                // Only include TV-safe sweepable fan profiles during Fan sweeps!
                 pack.sweepIds.forEach { sid -> pack.byId[sid.lowercase()]?.let { combined[it.id] = it } }
             } else {
                 pack.codesets.forEach { combined[it.id] = it }
@@ -128,8 +131,6 @@ object IrCatalog {
 
     /**
      * Deduplicated exhaustive sweep queue for a category (or a single brand inside a category).
-     * Starts with Egypt/MENA verified core profiles, then ALL unique deduplicated hardware signals
-     * across Flipper-IRDB, IR_Plus, probonopd/irdb, SmartIR, Flipper Universal & PT2248 Fan ICs!
      */
     fun sweepCodesetsForCategory(
         category: IrCategory,
@@ -140,7 +141,9 @@ object IrCatalog {
         if (!brandFilter.isNullOrBlank()) {
             return findCodesets(category, brandFilter)
         }
-        val core = allCodesets.filter { it.category == category }.sortedBy { it.egyptPriority }
+        val core = allCodesets.filter { cs ->
+            cs.category == category && !(category == IrCategory.FAN && cs.id == "fan_fresh_nec")
+        }.sortedBy { it.egyptPriority }
         val pack = IrAssetDatabase.loadCategoryPack(category)
         val result = LinkedHashMap<String, IrCodeset>()
         core.forEach { result[it.id] = it }
@@ -167,7 +170,7 @@ object IrCatalog {
         val current = findCodesetById(remote.codesetId)
         val combined = LinkedHashMap<String, IrCodeset>()
         if (current != null) combined[current.id] = current
-        exactBrand.take(60).forEach { combined.putIfAbsent(it.id, it) }
+        exactBrand.take(80).forEach { combined.putIfAbsent(it.id, it) }
         if (combined.size < 6) {
             sweepCodesetsForCategory(remote.category, includeDeepScan = false)
                 .take(12)
@@ -177,7 +180,7 @@ object IrCatalog {
     }
 
     /**
-     * Builds an interleaved Mega-Sweep queue across ALL 15 real IR hardware categories (~4,000+ unique signals!)
+     * Builds an interleaved Mega-Sweep queue across ALL 15 real IR hardware categories
      * when the user or Gemini wants to sweep literally EVERYTHING the phone IR blaster can control.
      */
     fun megaSweepAllCodesets(includeDeepScan: Boolean = true): List<IrCodeset> {
@@ -202,12 +205,18 @@ object IrCatalog {
 
     /**
      * Fast O(1) index-backed brand list for a category:
-     * Egypt/MENA priority brands & OEM aliases (e.g. White Whale, Fresh, Tornado) FIRST,
-     * followed by ALL real hardware brands from all 5 IRDB sources (old & new)!
+     * Egypt/MENA priority brands & OEM aliases (e.g. White Whale right at the top of Fan!) FIRST,
+     * followed by ALL real hardware brands from all 6+ IRDB sources (old & new)!
      */
     fun brandsForCategory(category: IrCategory): List<String> {
         if (category == IrCategory.RAW) return emptyList()
         val seen = LinkedHashMap<String, String>()
+        // Pin White Whale at #1 for Fan & Heater so Egypt users spot it immediately!
+        if (category == IrCategory.FAN || category == IrCategory.HEATER) {
+            IrAssetDatabase.aliasesForCategory(category).keys
+                .firstOrNull { it.equals("White Whale", ignoreCase = true) }
+                ?.let { seen[it.lowercase()] = it }
+        }
         // 1. Core priority brands
         allCodesets.asSequence()
             .filter { it.category == category }
@@ -217,11 +226,35 @@ object IrCatalog {
         IrAssetDatabase.aliasesForCategory(category).keys.forEach { alias ->
             seen.putIfAbsent(alias.lowercase(), alias)
         }
-        // 3. All real hardware brands from the 5,944-remote offline index
+        // 3. All real hardware brands from the massive offline index
         IrAssetDatabase.statsForCategory(category)?.brands?.forEach { (bName, _) ->
             seen.putIfAbsent(bName.lowercase(), bName)
         }
         return seen.values.toList()
+    }
+
+    /**
+     * Instant global brand search across ALL 15 hardware categories (O(1) index lookup, zero decompression!).
+     * Returns (Category, BrandName, ProfileCount) sorted by exact match -> startsWith -> contains.
+     */
+    fun searchBrandsAcrossAllCategories(query: String, limit: Int = 40): List<Triple<IrCategory, String, Int>> {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return emptyList()
+        val exact = ArrayList<Triple<IrCategory, String, Int>>()
+        val starts = ArrayList<Triple<IrCategory, String, Int>>()
+        val contains = ArrayList<Triple<IrCategory, String, Int>>()
+        for (cat in IrCategory.entries) {
+            if (cat == IrCategory.RAW) continue
+            for (b in brandsForCategory(cat)) {
+                val bl = b.lowercase()
+                when {
+                    bl == q -> exact.add(Triple(cat, b, profileCountForBrand(cat, b)))
+                    bl.startsWith(q) -> starts.add(Triple(cat, b, profileCountForBrand(cat, b)))
+                    bl.contains(q) -> contains.add(Triple(cat, b, profileCountForBrand(cat, b)))
+                }
+            }
+        }
+        return (exact + starts + contains).take(limit)
     }
 
     /**
@@ -236,7 +269,10 @@ object IrCatalog {
         val aliasTargets = IrAssetDatabase.resolveAliasTargets(category, brand)
         if (aliasTargets.isNotEmpty()) {
             val targetMap = stats?.brands?.associate { it.first.lowercase() to it.second } ?: emptyMap()
-            val aliasSum = aliasTargets.sumOf { t -> (targetMap[t.lowercase()] ?: 0).coerceAtMost(8) }
+            val aliasSum = aliasTargets.sumOf { t ->
+                val cap = if (t.equals("Generic", ignoreCase = true)) 65 else 12
+                (targetMap[t.lowercase()] ?: 0).coerceAtMost(cap)
+            }
             return (coreCount + directAsset + aliasSum).coerceAtLeast(1)
         }
         return (coreCount + directAsset).coerceAtLeast(1)
@@ -260,7 +296,7 @@ object IrCatalog {
         // 2. Exact Asset DB matches
         pack?.byBrandLower?.get(q)?.forEach { result.putIfAbsent(it.id, it) }
 
-        // 3. Egypt/MENA/Oppo OEM Alias expansion (e.g. "White Whale" -> real OEM hardware codesets!)
+        // 3. Egypt/MENA/Oppo OEM Alias expansion (e.g. "White Whale" -> ALL real OEM hardware fan codesets!)
         val aliasTargets = IrAssetDatabase.resolveAliasTargets(category, brandQuery)
         if (aliasTargets.isNotEmpty() && pack != null) {
             val displayBrand = IrAssetDatabase.aliasesForCategory(category).keys
@@ -268,7 +304,6 @@ object IrCatalog {
                 ?: brandQuery.trim()
             val sweepSet = pack.sweepIds.toHashSet()
             for (targetBrand in aliasTargets) {
-                // Core matches for target brand
                 coreInCat.filter { it.brand.equals(targetBrand, ignoreCase = true) }
                     .forEach { cs ->
                         result.putIfAbsent(
@@ -279,10 +314,10 @@ object IrCatalog {
                             )
                         )
                     }
-                // Asset DB matches for target brand (prefer deduplicated sweepable ones, cap per OEM to keep list crisp)
                 val targetList = pack.byBrandLower[targetBrand.lowercase()].orEmpty()
                 val prioritized = targetList.filter { it.id in sweepSet }.ifEmpty { targetList }
-                prioritized.take(10).forEach { cs ->
+                val cap = if (targetBrand.equals("Generic", ignoreCase = true)) 65 else 12
+                prioritized.take(cap).forEach { cs ->
                     result.putIfAbsent(
                         cs.id,
                         cs.copy(
@@ -305,7 +340,6 @@ object IrCatalog {
             it.brand.lowercase().contains(q) || q.contains(it.brand.lowercase()) || it.variantLabel.lowercase().contains(q)
         }?.take(40)?.forEach { result.putIfAbsent(it.id, it) }
 
-        // Check partial alias brand name (e.g. searching "whale" matches "White Whale"!)
         val matchingAlias = IrAssetDatabase.aliasesForCategory(category).keys
             .firstOrNull { it.lowercase().contains(q) || q.contains(it.lowercase()) }
         if (matchingAlias != null && !matchingAlias.equals(brandQuery, ignoreCase = true)) {
@@ -332,7 +366,6 @@ object IrCatalog {
 
     /**
      * Compact, low-token JSON catalog builder for Gemini MCP (`ir_list_catalog`).
-     * Supports full search across all 1,670+ brands & 6,000+ hardware codesets without blowing context limits.
      */
     fun buildCatalogJson(categoryFilter: String?, query: String?): JSONObject {
         IrAssetDatabase.ensureIndexLoaded()
@@ -348,7 +381,7 @@ object IrCatalog {
                         put("category", c.id)
                         put("label", c.displayName)
                         put("codesetCount", 0)
-                        put("brands", JSONArray(listOf("Pronto Hex", "Raw Hz + Pattern", "Protocol Forge (25 protocols incl. NEC/NEC42/Samsung/Sony/RC5/RC5X/RC6/RCA/Kaseikyo/Pioneer/Mitsubishi/JVC/Sharp/LG/Dish/Canon/Nikon/Pentax/Roomba/Fan12)")))
+                        put("brands", JSONArray(listOf("Pronto Hex", "Raw Hz + Pattern", "Protocol Forge (29 protocols incl. NEC/NEC42/Samsung/Sony/RC5/RC5X/RC6/RCA/Kaseikyo/Pioneer/Mitsubishi/PanasonicOld/Proton/JVC/Sharp/LG/Dish/Canon/Nikon/Pentax/Roomba/Fan12)")))
                     })
                 }
                 continue
@@ -393,7 +426,10 @@ object IrCatalog {
         }
 
         return JSONObject().apply {
-            put("source", "jarvis_full_hardware_limit_irdb_v4")
+            put("source", "jarvis_peak_control_irdb_v5")
+            put("offlineAssetDbLoaded", IrAssetDatabase.isLoaded())
+            put("loadedSource", IrAssetDatabase.loadedSource)
+            IrAssetDatabase.lastLoadError?.let { put("lastLoadError", it) }
             put("totalCodesets", totalCodesetCount())
             put("totalUniqueSweepSignals", totalUniqueSweepCount())
             put("totalBrands", totalBrandCount())

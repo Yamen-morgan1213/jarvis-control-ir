@@ -84,6 +84,8 @@ import kotlinx.coroutines.delay
 fun RemoteScreen(
     remote: SavedRemote,
     lastPulseAtMs: Long,
+    signalBoost: Int = 1,
+    onCycleSignalBoost: () -> Unit = {},
     onBack: () -> Unit,
     onSendButton: (String) -> Unit,
     onSendAcState: (AcState) -> Unit,
@@ -149,6 +151,22 @@ fun RemoteScreen(
                     color = c.muted
                 )
             }
+            Surface(
+                shape = CircleShape,
+                color = if (signalBoost > 1) c.accentSoft else c.card,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onCycleSignalBoost)
+            ) {
+                Text(
+                    text = if (signalBoost == 1) "1x" else "${signalBoost}x Boost",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (signalBoost > 1) c.accent else c.muted,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+            Spacer(Modifier.width(6.dp))
             IrPulseIndicator(lastPulseAtMs = lastPulseAtMs)
             IconButton(onClick = { showDeleteConfirm = true }) {
                 Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = c.muted)

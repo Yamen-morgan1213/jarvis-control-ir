@@ -13,7 +13,8 @@ data class AppSettingsSnapshot(
     val secretToken: String,
     val deviceName: String,
     val deviceId: String,
-    val keepaliveEnabled: Boolean
+    val keepaliveEnabled: Boolean,
+    val signalBoost: Int = 1
 ) {
     val cleanBaseUrl: String
         get() = relayUrl.trim().trimEnd('/')
@@ -83,13 +84,15 @@ class AppSettings(context: Context) {
 
         val name = prefs.getString(KEY_DEVICE_NAME, null)?.takeIf { it.isNotBlank() } ?: defaultName
         val keepalive = prefs.getBoolean(KEY_KEEPALIVE, true)
+        val boost = prefs.getInt(KEY_SIGNAL_BOOST, 1).coerceIn(1, 3)
 
         return AppSettingsSnapshot(
             relayUrl = relay,
             secretToken = token,
             deviceName = name,
             deviceId = deviceId,
-            keepaliveEnabled = keepalive
+            keepaliveEnabled = keepalive,
+            signalBoost = boost
         )
     }
 
@@ -140,11 +143,18 @@ class AppSettings(context: Context) {
         _snapshot.value = _snapshot.value.copy(keepaliveEnabled = enabled)
     }
 
+    fun setSignalBoost(boost: Int) {
+        val clamped = boost.coerceIn(1, 3)
+        prefs.edit().putInt(KEY_SIGNAL_BOOST, clamped).apply()
+        _snapshot.value = _snapshot.value.copy(signalBoost = clamped)
+    }
+
     companion object {
         private const val KEY_RELAY_URL = "relay_url"
         private const val KEY_SECRET_TOKEN = "secret_token"
         private const val KEY_DEVICE_NAME = "device_name"
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_KEEPALIVE = "keepalive_enabled"
+        private const val KEY_SIGNAL_BOOST = "signal_boost"
     }
 }

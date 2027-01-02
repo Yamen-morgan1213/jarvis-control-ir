@@ -25,12 +25,12 @@ data class CategoryAssetPack(
 )
 
 /**
- * Ultra-fast offline IR asset database loading 5,944+ real hardware-captured remotes
- * (Flipper-IRDB + IR_Plus + probonopd/irdb + SmartIR + Flipper Universal + PT2248 12-bit Fan ICs)
- * from compressed assets/irdb/ (gzip JSON packs, ~1.38 MB total).
+ * Ultra-fast offline IR asset database loading 9,000+ real hardware-captured remotes
+ * (Flipper-IRDB + IR_Plus + Pronto + CSV + probonopd/irdb + SmartIR + Flipper Universal + Egypt Fan ICs)
+ * from assets/irdb/ (plain JSON compressed natively by Android APK DEFLATE, ~3 MB in APK).
  *
- * - index.json.gz (11.9 KB) loads in <15ms for instant Home / Brand counts / OEM aliases.
- * - cat_<key>.json.gz loads lazily per category in ~25ms and caches in memory.
+ * - index.json loads in <15ms for instant Home / Brand counts / OEM aliases.
+ * - cat_<key>.json loads lazily per category in ~25ms and caches in memory.
  */
 object IrAssetDatabase {
 
@@ -42,6 +42,18 @@ object IrAssetDatabase {
 
     @Volatile
     private var indexLoaded = false
+
+    @Volatile
+    var loadedSource: String = "uninitialized"
+        private set
+
+    @Volatile
+    var lastLoadError: String? = null
+        private set
+
+    @Volatile
+    var totalAssetAliases: Int = 0
+        private set
 
     private val indexLock = Any()
 
@@ -61,36 +73,54 @@ object IrAssetDatabase {
     private val aliasesByCat = ConcurrentHashMap<String, LinkedHashMap<String, List<String>>>()
     private val loadedPacks = ConcurrentHashMap<String, CategoryAssetPack>()
 
+    fun isLoaded(): Boolean {
+        ensureIndexLoaded()
+        return indexLoaded && totalAssetCodesets > 0
+    }
+
     fun init(context: Context) {
         assetManager = context.applicationContext.assets
+        // If an earlier call before init() ran without AssetManager, allow clean reload from Android assets!
+        if (!indexLoaded || totalAssetCodesets == 0) {
+            indexLoaded = false
+            categoryStats.clear()
+            aliasesByCat.clear()
+            loadedPacks.clear()
+        }
         ensureIndexLoaded()
     }
 
     /**
-     * Allows JVM unit tests to load the exact production assets/irdb/ gzip packs directly from disk.
+     * Allows JVM unit tests to load the exact production assets/irdb/ JSON packs directly from disk.
      */
     fun initFromDirectory(dir: File) {
         fallbackDir = dir
         indexLoaded = false
+        lastLoadError = null
         categoryStats.clear()
         aliasesByCat.clear()
         loadedPacks.clear()
         ensureIndexLoaded()
     }
 
-    private fun openAssetStream(name: String): InputStream? {
+    private fun openAssetStream(baseJsonName: String): Pair<InputStream, String>? {
+        val candidates = listOf(baseJsonName, "$baseJsonName.gz")
         val am = assetManager
         if (am != null) {
-            return try {
-                am.open("irdb/$name")
-            } catch (_: Throwable) {
-                null
+            for (candidate in candidates) {
+                try {
+                    return am.open("irdb/$candidate") to "android-assets:irdb/$candidate"
+                } catch (_: Throwable) {
+                    // Try next candidate
+                }
             }
         }
         val dir = fallbackDir ?: autoDiscoverAssetsDir()
         if (dir != null) {
-            val f = File(dir, name)
-            if (f.exists()) return FileInputStream(f)
+            for (candidate in candidates) {
+                val f = File(dir, candidate)
+                if (f.exists()) return FileInputStream(f) to "disk:${f.path}"
+            }
         }
         return null
     }
@@ -101,29 +131,43 @@ object IrAssetDatabase {
             File("app/src/main/assets/irdb"),
             File("android/app/src/main/assets/irdb")
         )
-        return candidates.firstOrNull { it.isDirectory && File(it, "index.json.gz").exists() }
-            ?.also { fallbackDir = it }
+        return candidates.firstOrNull {
+            it.isDirectory && (File(it, "index.json").exists() || File(it, "index.json.gz").exists())
+        }?.also { fallbackDir = it }
     }
 
-    private fun readGzipJson(name: String): JSONObject? {
-        val raw = openAssetStream(name) ?: return null
+    private fun readJsonAsset(baseJsonName: String): Pair<JSONObject, String>? {
+        val opened = openAssetStream(baseJsonName) ?: run {
+            lastLoadError = "Asset not found: irdb/$baseJsonName (am=${assetManager != null})"
+            return null
+        }
+        val (rawStream, sourceLabel) = opened
         return try {
-            GZIPInputStream(BufferedInputStream(raw, 16384)).bufferedReader(Charsets.UTF_8).use { reader ->
-                JSONObject(reader.readText())
-            }
-        } catch (_: Throwable) {
+            val buffered = BufferedInputStream(rawStream, 32768)
+            buffered.mark(4)
+            val b0 = buffered.read()
+            val b1 = buffered.read()
+            buffered.reset()
+            val isGzip = (b0 == 0x1F && b1 == 0x8B)
+            val decodedStream: InputStream = if (isGzip) GZIPInputStream(buffered) else buffered
+            val text = decodedStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            JSONObject(text) to sourceLabel
+        } catch (t: Throwable) {
+            lastLoadError = "Failed parsing $sourceLabel: ${t.javaClass.simpleName}: ${t.message}"
+            try { rawStream.close() } catch (_: Throwable) {}
             null
         }
     }
 
     fun ensureIndexLoaded() {
-        if (indexLoaded) return
+        if (indexLoaded && totalAssetCodesets > 0) return
         synchronized(indexLock) {
-            if (indexLoaded) return
-            val root = readGzipJson("index.json.gz") ?: run {
-                indexLoaded = true
-                return
-            }
+            if (indexLoaded && totalAssetCodesets > 0) return
+            val loaded = readJsonAsset("index.json") ?: return
+            val (root, sourceLabel) = loaded
+            loadedSource = sourceLabel
+            lastLoadError = null
+
             totalAssetCodesets = root.optInt("totalCodesets", 0)
             totalAssetUniqueSweep = root.optInt("totalUniqueSweep", 0)
             totalAssetBrands = root.optInt("totalBrands", 0)
@@ -152,6 +196,7 @@ object IrAssetDatabase {
                 }
             }
 
+            var aliasCount = 0
             val aliasObj = root.optJSONObject("aliases")
             if (aliasObj != null) {
                 val cKeys = aliasObj.keys()
@@ -168,13 +213,16 @@ object IrAssetDatabase {
                             val t = targetsArr.optString(i)
                             if (t.isNotBlank()) targets.add(t)
                         }
-                        if (targets.isNotEmpty()) map[aliasName] = targets
+                        if (targets.isNotEmpty()) {
+                            map[aliasName] = targets
+                            aliasCount++
+                        }
                     }
                     aliasesByCat[cKey] = map
                 }
             }
-
-            indexLoaded = true
+            totalAssetAliases = aliasCount
+            indexLoaded = totalAssetCodesets > 0
         }
     }
 
@@ -206,7 +254,7 @@ object IrAssetDatabase {
         ensureIndexLoaded()
         loadedPacks[category.assetKey]?.let { return it }
 
-        val json = readGzipJson("cat_${category.assetKey}.json.gz") ?: return null
+        val json = readJsonAsset("cat_${category.assetKey}.json")?.first ?: return null
         val arr = json.optJSONArray("codesets") ?: return null
         val sweepArr = json.optJSONArray("sweepIds")
 

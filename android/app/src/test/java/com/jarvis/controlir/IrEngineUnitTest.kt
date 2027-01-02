@@ -170,40 +170,46 @@ class IrEngineUnitTest {
     }
 
     @Test
-    fun offlineAssetDatabaseLoadsAll5900RemotesAndWhiteWhaleFan() {
+    fun offlineAssetDatabaseLoadsAll10000RemotesAndWhiteWhaleFan() {
         val totalCodesets = IrCatalog.totalCodesetCount()
-        assertTrue("Expected >= 6000 total codesets, got $totalCodesets", totalCodesets >= 6000)
-        assertTrue("Expected >= 1500 total brands, got ${IrCatalog.totalBrandCount()}", IrCatalog.totalBrandCount() >= 1500)
-        assertTrue("Expected >= 3800 unique sweep signals, got ${IrCatalog.totalUniqueSweepCount()}", IrCatalog.totalUniqueSweepCount() >= 3800)
+        assertTrue("Expected >= 10000 total codesets, got $totalCodesets", totalCodesets >= 10000)
+        assertTrue("Expected >= 1700 total brands, got ${IrCatalog.totalBrandCount()}", IrCatalog.totalBrandCount() >= 1700)
+        assertTrue("Expected >= 6800 unique sweep signals, got ${IrCatalog.totalUniqueSweepCount()}", IrCatalog.totalUniqueSweepCount() >= 6800)
 
-        // Verify ALL 15 non-raw categories have real hardware codesets
+        // Verify ALL 15 non-raw categories have ZERO empty brand lists and >= 20 real hardware codesets!
         for (cat in IrCategory.entries) {
             if (cat == IrCategory.RAW) continue
             val count = IrCatalog.codesetCountForCategory(cat)
-            assertTrue("Category ${cat.id} must have >= 15 real codesets, got $count", count >= 15)
+            val brands = IrCatalog.brandsForCategory(cat)
+            assertTrue("Category ${cat.id} must have >= 15 brands (ZERO empty slots!), got ${brands.size}", brands.size >= 15)
+            assertTrue("Category ${cat.id} must have >= 20 real codesets, got $count", count >= 20)
         }
 
-        // Verify White Whale Fan appears in Fan brands AND resolves to >= 40 real hardware OEM profiles!
+        // Verify White Whale Fan is #1 in Fan brands AND resolves to >= 80 real hardware OEM profiles!
         val fanBrands = IrCatalog.brandsForCategory(IrCategory.FAN)
-        assertTrue("White Whale must appear in Fan brands", fanBrands.any { it.equals("White Whale", ignoreCase = true) })
+        assertEquals("White Whale must be #1 in Fan brands for instant access!", "White Whale", fanBrands.first())
         val wwCodesets = IrCatalog.findCodesets(IrCategory.FAN, "White Whale")
-        assertTrue("White Whale Fan must have >= 40 real hardware OEM profiles, got ${wwCodesets.size}", wwCodesets.size >= 40)
-        for (cs in wwCodesets.take(25)) {
+        assertTrue("White Whale Fan must have >= 80 real hardware OEM profiles, got ${wwCodesets.size}", wwCodesets.size >= 80)
+        for (cs in wwCodesets.take(40)) {
             val pwr = cs.encodeButton("POWER")
             assertNotNull("White Whale profile ${cs.id} must encode POWER", pwr)
             assertTrue("Carrier in Oppo hardware range 20-60kHz", pwr!!.carrierHz in 20000..60000)
             assertTrue("Pattern valid & even length", pwr.patternUs.size >= 4 && pwr.patternUs.size % 2 == 0)
         }
 
-        // Verify Mega-Sweep EVERYTHING covers >= 3800 unique real hardware signals
+        // Verify global search finds White Whale across multiple categories
+        val globalHits = IrCatalog.searchBrandsAcrossAllCategories("White Whale")
+        assertTrue("Global search must find White Whale in Fan, AC, TV, Heater, etc.", globalHits.size >= 4)
+
+        // Verify Mega-Sweep EVERYTHING covers >= 6800 unique real hardware signals
         val mega = IrCatalog.megaSweepAllCodesets(includeDeepScan = true)
-        assertTrue("Mega-Sweep must cover >= 3800 unique signals, got ${mega.size}", mega.size >= 3800)
+        assertTrue("Mega-Sweep must cover >= 6800 unique signals, got ${mega.size}", mega.size >= 6800)
     }
 
     @Test
     fun fanSweepHasStrictIsolationAndZeroTvPowerCollisions() {
         val fanCodesets = IrCatalog.sweepCodesetsForCategory(IrCategory.FAN, includeDeepScan = true)
-        assertTrue("Fan sweep must have >= 180 real unique profiles, got ${fanCodesets.size}", fanCodesets.size >= 180)
+        assertTrue("Fan sweep must have >= 200 real unique profiles, got ${fanCodesets.size}", fanCodesets.size >= 200)
         assertTrue("Fan sweep must NEVER include TV deep scan codesets", fanCodesets.all { it.category == IrCategory.FAN && !it.id.startsWith("deep_nec_") })
 
         val tvPowerPatterns = IrCatalog.sweepCodesetsForCategory(IrCategory.TV, includeDeepScan = true)
@@ -230,19 +236,24 @@ class IrEngineUnitTest {
         val tclRca = IrProtocols.rca(0x0F, 0x54)
         assertEquals(38000, tclRca.carrierHz)
         assertEquals(104, tclRca.patternUs.size)
-        // Compact signal decoder round-trip checks
+        // Compact signal decoder round-trip checks (incl. new v2.1.0 protocols!)
         assertNotNull(IrProtocols.decodeCompactSignal("p:nec:04:08"))
         assertNotNull(IrProtocols.decodeCompactSignal("p:necext:0707:02FD"))
         assertNotNull(IrProtocols.decodeCompactSignal("p:nec42:1234:56"))
         assertNotNull(IrProtocols.decodeCompactSignal("p:kaseikyo48:022080003DBD"))
         assertNotNull(IrProtocols.decodeCompactSignal("p:pioneer:A5:1C"))
         assertNotNull(IrProtocols.decodeCompactSignal("p:mitsubishi:23:14"))
+        assertNotNull(IrProtocols.decodeCompactSignal("p:panold:05:12"))
+        assertNotNull(IrProtocols.decodeCompactSignal("p:proton:08:0C"))
         assertNotNull(IrProtocols.decodeCompactSignal("p:fan12:D81"))
+        assertNotNull(IrProtocols.decodeCompactSignal("p:fan12b:D81"))
+        assertNotNull(IrProtocols.decodeCompactSignal("p:fan12s:D81"))
         assertNotNull(IrProtocols.decodeCompactSignal("r:38000:1260,420,1260,420,420,1260,420,7200"))
     }
 
     @Test
     fun semverComparisonWorksForSelfUpdater() {
+        assertTrue(SelfUpdater.semverScore("2.1.0") > SelfUpdater.semverScore("2.0.0"))
         assertTrue(SelfUpdater.semverScore("2.0.0") > SelfUpdater.semverScore("1.2.0"))
         assertTrue(SelfUpdater.semverScore("1.2.0") > SelfUpdater.semverScore("1.1.0"))
         assertTrue(SelfUpdater.semverScore("1.1.0") > SelfUpdater.semverScore("1.0.0"))
